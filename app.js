@@ -32,18 +32,19 @@
 
 
   /* ---------- Partage en équipe : journal d'événements (local + script Google) ---------- */
+  const SYNC_CODE = '0000';   /* code d'équipe, identique à celui du script Google */
   const SYNC_URL = 'https://script.google.com/macros/s/AKfycbzqAVg5QNuyc7QoZ5zEGnoSyjT0uYv_Ve2NGib3kacUOwcc1peLC7_tmiJo-fdjGe4u3Q/exec';   /* adresse du script Google (déploiement « application web »), à renseigner */
   const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (_) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { } };
   let EV = lsGet('shopsite_events', []), OUT = new Set(lsGet('shopsite_outbox', []));
-  let SY = Object.assign({ url: SYNC_URL, code: '', who: '' }, lsGet('shopsite_sync', {}));
-  let syncState = { ok: null, msg: '' }, asked = false, pulling = false;
+  let SY = Object.assign({ url: SYNC_URL, code: SYNC_CODE, who: '' }, lsGet('shopsite_sync', {}));
+  if (SYNC_URL) SY.url = SYNC_URL; if (SYNC_CODE) SY.code = SYNC_CODE;
+  let syncState = { ok: null, msg: '' }, pulling = false;
   const syncOn = () => !!(SY.url && SY.code);
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   function persistEv() { lsSet('shopsite_events', EV); lsSet('shopsite_outbox', Array.from(OUT)); }
   function rebuild() { const R = C.reduceEvents(EV); S.blocks = R.blocks; S.extra = R.extra; S.refills = R.refills; S.orders = R.orders; S.settings = Object.assign({}, DEF().settings, { csvUrl: S.settings.csvUrl }, R.settings); }
   function emit(type, d) {
-    if (syncOn() && !SY.who && !asked) { asked = true; const w = (typeof prompt === 'function' && prompt('Ton pseudo ? (pour que les autres voient qui a fait quoi)')) || ''; SY.who = w.trim(); lsSet('shopsite_sync', SY); }
     const ev = { id: newId(), ts: Date.now(), who: SY.who || '', type, d }; EV.push(ev); OUT.add(ev.id); return ev;
   }
   function commit(msg) { persistEv(); rebuild(); save(); recompute(); if (dlg.open) closeModal(); render(); if (msg) toast(msg); pull(); }
@@ -81,6 +82,11 @@
     finally { pulling = false; }
   }
   const busy = () => cur === 'inventaire' || dlg.open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+  function askName(force) {
+    if (!force && SY.who) return;
+    modal(`<h2>👋 Bienvenue !</h2><p class="muted">Comment tu t'appelles ? Ton nom s'affichera à côté de ce que tu fais (comptages, commandes…) pour que les autres s'y retrouvent.</p><input class="field" id="nm" maxlength="30" placeholder="Ton prénom ou pseudo" value="${e(SY.who)}" style="margin-top:14px"><div class="dlg-foot"><button type="button" class="btn primary big" data-act="set-name">C'est parti</button></div>`);
+    setTimeout(() => { const i = $('#nm'); if (i) { i.focus(); i.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ACT['set-name'](); } }; } }, 50);
+  }
   function softRender() { if (busy()) { const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
 
   /* ---------- Données calculées ---------- */
@@ -171,7 +177,7 @@
     const L = EV.filter(x => ['block', 'refill', 'order', 'order_recv', 'order_undo', 'order_del', 'refill_del', 'extra'].includes(x.type)).sort((a, b) => b.ts - a.ts).slice(0, 10);
     const txt = x => { const d = x.d || {}, o = S.orders.find(y => y.id === d.id);
       switch (x.type) { case 'block': return 'count' in d && d.count !== null ? `a compté <b>${e(d.n)}</b> : ${fmt(d.count)}` : `a modifié <b>${e(d.n)}</b>`; case 'refill': return `a réapprovisionné <b>${e(d.bloc)}</b> (+${fmt(d.q)})`; case 'order': return `a commandé <b>${e(d.bloc)}</b> (${fmt(d.q)})`; case 'order_recv': return `a reçu la commande de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_undo': return `a annulé la réception de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_del': return 'a supprimé une commande'; case 'refill_del': return 'a supprimé un réapprovisionnement'; case 'extra': return `a ajouté le bloc <b>${e(d.n)}</b>`; } return ''; };
-    return `<div class="card mt"><h2>👥 Activité de l'équipe</h2><p class="hint">${syncOn() ? 'Les actions de tous ceux qui utilisent le site.' : 'Active le partage dans Réglages pour voir aussi les actions des autres.'}</p>${L.length ? L.map(x => `<div class="urgent"><div class="sp"><b>${e(x.who || 'Quelqu\'un')}</b> ${txt(x)}</div><span class="muted">${dFmt(x.ts)}</span></div>`).join('') : '<div class="empty">Rien pour le moment.</div>'}</div>`;
+    return `<div class="card mt"><h2>👥 Activité de l'équipe</h2><p class="hint">Les actions de tous ceux qui utilisent le site.</p>${L.length ? L.map(x => `<div class="urgent"><div class="sp"><b>${e(x.who || 'Quelqu\'un')}</b> ${txt(x)}</div><span class="muted">${dFmt(x.ts)}</span></div>`).join('') : '<div class="empty">Rien pour le moment.</div>'}</div>`;
   }
 
   const FILTERS = [['all', 'Tous'], ['order', 'À commander'], ['watch', 'À surveiller'], ['ok', 'OK'], ['recount', 'À recompter'], ['todo', 'Pas comptés']];
@@ -431,11 +437,6 @@
     <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-settings">Enregistrer</button></div>
     <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
-    <div class="card"><h2>👥 Partage en équipe</h2><p class="hint">${syncOn() ? (syncState.ok === false ? '⚠️ Problème : ' + e(syncState.msg) : syncState.ok ? '✅ Actif : les comptages, commandes et réapprovisionnements sont partagés.' : 'Connexion…') : 'Pas encore actif : tes comptages restent sur ce navigateur.'}</p>
-    <label class="f">Ton pseudo <small>— pour que les autres voient qui a fait quoi</small></label><input class="field" id="sy-who" value="${e(SY.who)}">
-    <label class="f">Adresse du script Google</label><input class="field" id="sy-url" value="${e(SY.url)}" placeholder="https://script.google.com/macros/s/…/exec">
-    <label class="f">Code de l'équipe</label><input class="field" id="sy-code" type="password" value="${e(SY.code)}">
-    <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-sync">Enregistrer et tester</button></div></div>
     <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">Tes comptages, seuils et réapprovisionnements sont gardés dans ce navigateur. Fais une sauvegarde de temps en temps !</p>
     <div class="row"><button class="btn" data-act="export">⬇️ Télécharger une sauvegarde</button><button class="btn" data-act="import">⬆️ Restaurer une sauvegarde</button></div></div>
     <div class="card"><h2>🗑️ Tout effacer</h2><p class="hint">Supprime les données, les comptages et les réglages de ce navigateur. Impossible d'annuler.</p><button class="btn danger" data-act="reset">Tout effacer</button></div></div>`;
@@ -477,7 +478,7 @@
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === pg));
     const nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order;
     $('#side-foot').innerHTML = LOGS.length ? `${fmt(LOGS.length)} transactions<br>jusqu'au ${dShort(LAST)}` : 'Aucune donnée chargée';
-    if (syncOn()) $('#side-foot').innerHTML += '<br>' + (syncState.ok === false ? '⚠️ Partage : ' + e(syncState.msg) : '👥 Partage actif');
+    if (syncOn()) $('#side-foot').innerHTML += '<br>' + (syncState.ok === false ? '⚠️ Partage : ' + e(syncState.msg) : '👥 Partagé avec l\'équipe') + '<br>👤 ' + e(SY.who || '?') + ' · <a href="#" data-act="rename" style="text-decoration:underline">changer</a>';
     const stale = LOGS.length && Date.now() - LAST > 2 * DAY;
     $('#banner').innerHTML = stale ? `<div class="callout warn" style="margin-bottom:18px">⏳ Les données s'arrêtent le <b>${dFmt(LAST)}</b>. Va dans <a href="#/reglages"><u>Réglages</u></a> pour les actualiser.</div>` : '';
     $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after();
@@ -506,7 +507,8 @@
     'save-block': el => saveBlock(el.dataset.n),
     'save-settings': () => { emit('settings', { maxStacks: Math.max(1, +val('s-max') || 108), coverDays: Math.max(1, +val('s-cover') || 5) }); commit('✅ Réglages enregistrés'); },
     'add-block': () => { const n = val('nb').trim(); if (!n) return; if (!resOf(n)) emit('extra', { n }); commit('✅ Bloc ajouté'); },
-    'save-sync': async () => { SY = { url: val('sy-url').trim(), code: val('sy-code').trim(), who: val('sy-who').trim() }; lsSet('shopsite_sync', SY); if (!syncOn()) { toast('Partage désactivé (adresse ou code vide).'); return render(); } syncState = { ok: null, msg: '' }; await pull(); toast(syncState.ok ? '✅ Partage actif : tout est synchronisé' : '❌ ' + (syncState.msg || 'Connexion impossible')); render(); },
+    rename: () => askName(true),
+    'set-name': () => { const n = val('nm').trim(); if (!n) return toast('Écris ton prénom ou ton pseudo.'); SY.who = n; lsSet('shopsite_sync', SY); closeModal(); render(); },
     'load-url': async () => { const u = val('url').trim(); if (!u) return toast('❌ Colle d\'abord un lien.'); S.settings.csvUrl = u; save(); try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw 0; await ingest(await r.text(), 'lien Google Sheets'); } catch (_) { toast('❌ Lien inaccessible. Vérifie qu\'il est bien « publié sur le web » en CSV.'); } },
     export: () => download('sauvegarde-shop-' + C.dayKey(Date.now()) + '.json', JSON.stringify({ events: EV }, null, 1), 'application/json'),
     import: () => pickFile(t => { try { const r = JSON.parse(t); const evs = r.events || (r.blocks ? legacyToEvents(r) : null); if (!evs) throw 0; const have = new Set(EV.map(x => x.id)); evs.forEach(x => { if (!have.has(x.id)) { EV.push(x); OUT.add(x.id); } }); commit('✅ Sauvegarde restaurée'); } catch (_) { toast('❌ Fichier de sauvegarde invalide.'); } }),
@@ -531,7 +533,7 @@
   /* ---------- Démarrage ---------- */
   (async function start() {
     const saved = await IDB.get('logs'); if (saved && saved.length) LOGS = saved;
-    recompute(); route();
+    recompute(); route(); askName();
     try { /* chargement automatique de data/logs.csv s'il existe (nécessite le lanceur) */
       const r = await fetch('data/logs.csv', { cache: 'no-store' });
       if (r.ok) { const t = await r.text(); if (t.length > 50 && t.length !== S.meta.len) await ingest(t, 'data/logs.csv'); }
