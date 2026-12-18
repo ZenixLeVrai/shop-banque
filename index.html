@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banque de France — Gestion du shop</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="side" id="side">
+  <div class="brand"><span class="logo">🏦</span><div><b>Banque de France</b><small>Gestion du shop</small></div></div>
+  <nav id="nav">
+    <a href="#/accueil" data-p="accueil"><i>🏠</i>Accueil</a>
+    <a href="#/stock" data-p="stock"><i>📦</i>Stock</a>
+    <a href="#/inventaire" data-p="inventaire"><i>📝</i>Faire l'inventaire</a>
+    <a href="#/commande" data-p="commande"><i>🛒</i>À commander <span class="badge" id="nav-badge" hidden></span></a>
+    <a href="#/stats" data-p="stats"><i>📊</i>Statistiques</a>
+    <a href="#/profil" data-p="profil"><i>🧑</i>Profil</a>
+    <a href="#/recherche" data-p="recherche"><i>🔎</i>Recherche</a>
+    <a href="#/reglages" data-p="reglages"><i>⚙️</i>Réglages</a>
+  </nav>
+  <div class="side-foot" id="side-foot"></div>
+</aside>
+
+<main class="main">
+  <header class="top">
+    <div><h1 id="title"></h1><p id="subtitle"></p></div>
+    <div class="top-actions">
+      <button class="btn ghost" id="theme" title="Changer le thème">🌓</button>
+    </div>
+  </header>
+  <div id="banner"></div>
+  <div id="page"></div>
+</main>
+
+<dialog id="dlg"><form method="dialog" id="dlg-form"><div id="dlg-body"></div></form></dialog>
+<div id="toasts"></div>
+
+<script src="lib/chart.umd.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

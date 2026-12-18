@@ -1,0 +1,27 @@
+BANQUE DE FRANCE - SITE DE GESTION DU SHOP
+==========================================
+
+LANCER LE SITE
+  Double-clique sur  lanceur.bat  : le site s'ouvre dans ton navigateur.
+  (Sans Python, ouvre simplement index.html : tout marche, sauf le chargement
+   automatique de data/logs.csv. Tu peux toujours glisser ton CSV a la main.)
+
+PREMIERE UTILISATION
+  1. Google Sheets > onglet "Logs" > Fichier > Telecharger > CSV.
+  2. Glisse le fichier dans le site (page Accueil).
+  3. Menu "Faire l'inventaire" : compte tes coffres, note les chiffres, Enregistrer.
+  4. Menu "A commander" : la liste de ce qu'il faut remettre.
+
+CHARGEMENT AUTOMATIQUE
+  Mets le CSV dans  data/logs.csv  (ecrase l'ancien) : il est charge au demarrage.
+  Ton script Python peut ecrire directement ce fichier plus tard.
+
+COMMENT EST CALCULE LE STOCK
+  stock = comptage + achats des joueurs + reappros notes - ventes
+  (seulement ce qui s'est passe APRES la date du comptage)
+  Le calcul est en UNITES : peu importe que le shop vende par lot de 1, 48 ou 64.
+  La "stack" (64, 16 ou 1) sert juste a l'affichage et se change bloc par bloc.
+
+TES DONNEES
+  Comptages, seuils et reappros sont gardes dans le navigateur. Fais de temps en
+  temps Reglages > Telecharger une sauvegarde.

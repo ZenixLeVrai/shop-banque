@@ -1,0 +1,483 @@
+/* Interface du site. Le moteur de calcul est dans core.js. */
+(function () {
+  'use strict';
+  const C = window.Core, DAY = C.DAY;
+  const KEY = 'shopsite_v1';
+  const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+  const nf1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+  const fmt = n => nf.format(Math.round(n || 0));
+  const gold = n => fmt(n) + ' g';
+  const dFmt = t => t ? new Date(t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  const dShort = t => t ? new Date(t).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
+  const pad = n => String(n).padStart(2, '0');
+  const localInput = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+  const ago = t => { const m = (Date.now() - t) / 60000; return m < 60 ? Math.max(1, Math.round(m)) + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' j'; };
+
+  /* ---------- Sauvegarde ---------- */
+  const DEF = () => ({ settings: { maxStacks: 108, coverDays: 5, csvUrl: '' }, blocks: {}, extra: [], refills: [], orders: [], meta: {} });
+  let S = DEF();
+  try { const r = JSON.parse(localStorage.getItem(KEY) || 'null'); if (r) { S = Object.assign(DEF(), r); S.settings = Object.assign(DEF().settings, r.settings); } } catch (_) { }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) { toast('⚠️ Impossible de sauvegarder dans le navigateur.'); } }
+
+  const IDB = {
+    open() { return new Promise((ok, ko) => { if (!window.indexedDB) return ko(); const r = indexedDB.open('shopsite', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(); }); },
+    async get(k) { try { const db = await this.open(); return await new Promise(ok => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ok(undefined); }); } catch (_) { return undefined; } },
+    async set(k, v) { try { const db = await this.open(); return await new Promise(ok => { const t = db.transaction('kv', 'readwrite'); k === null ? t.objectStore('kv').clear() : t.objectStore('kv').put(v, k); t.oncomplete = () => ok(true); t.onerror = () => ok(false); }); } catch (_) { return false; } }
+  };
+
+  /* ---------- Données calculées ---------- */
+  let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map();
+  function recompute() {
+    BYB = C.groupByBlock(LOGS); LAST = LOGS.length ? LOGS[LOGS.length - 1].t : Date.now();
+    const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)]);
+    RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST));
+    PEND = new Map(); S.orders.forEach(o => { if (!o.rt) PEND.set(o.bloc, (PEND.get(o.bloc) || 0) + o.q); });
+    RES.forEach(r => { r.pending = PEND.get(r.name) || 0; r.rest = Math.max(0, r.toOrderUnits - r.pending); r.restStacks = Math.ceil(r.rest / r.stack); });
+    ALL = LOGS.length ? C.analyze(LOGS) : null;
+  }
+  const resOf = n => RES.find(r => r.name === n);
+  const counts = () => { const c = { order: 0, watch: 0, ok: 0, recount: 0, nodate: 0, todo: 0 }; RES.forEach(r => c[r.status]++); return c; };
+  const LBL = { order: 'À commander', watch: 'À surveiller', ok: 'OK', recount: 'À recompter', nodate: 'Date manquante', todo: 'Pas encore compté' };
+  const tag = s => `<span class="tag ${s}">${LBL[s]}</span>`;
+
+  async function ingest(text, source) {
+    const r = C.parseLogs(text);
+    if (r.error) { toast('❌ ' + r.error); return false; }
+    if (!r.logs.length) { toast('❌ Aucune ligne valide trouvée dans ce fichier.'); return false; }
+    LOGS = r.logs;
+    S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped };
+    save(); const ok = await IDB.set('logs', LOGS);
+    recompute(); render();
+    toast(`✅ ${fmt(LOGS.length)} transactions chargées` + (ok ? '' : ' (non gardées en mémoire du navigateur)'));
+    return true;
+  }
+
+  /* ---------- Petits outils d'interface ---------- */
+  function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; $('#toasts').appendChild(t); setTimeout(() => t.remove(), 4200); }
+  const dlg = $('#dlg');
+  function modal(html, wide) { $('#dlg-body').innerHTML = html; dlg.classList.toggle('wide', !!wide); if (!dlg.open) dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', ''); }
+  function closeModal() { dlg.close ? dlg.close() : dlg.removeAttribute('open'); }
+  dlg.addEventListener('click', ev => { if (ev.target === dlg) closeModal(); });
+  function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).catch(() => { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (_) { } t.remove(); }).then(() => { }); toast('📋 Copié !'); }
+  function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+
+  /* ---------- Graphiques ---------- */
+  let CH = [];
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  function mk(id, type, data, o) {
+    o = o || {}; if (typeof Chart === 'undefined') return; const el = document.getElementById(id); if (!el) return;
+    const txt = css('--muted'), grid = css('--border'), pie = type === 'doughnut';
+    const opt = { responsive: true, maintainAspectRatio: false, animation: { duration: 350 }, indexAxis: o.h ? 'y' : 'x',
+      plugins: { legend: { display: data.datasets.length > 1 || pie, labels: { color: txt, boxWidth: 12 } }, tooltip: { callbacks: { label: c => ' ' + (c.dataset.label ? c.dataset.label + ' : ' : '') + fmt(c.parsed.y != null && !o.h ? c.parsed.y : (c.parsed.x != null ? c.parsed.x : c.parsed)) + (o.unit || '') } } },
+      scales: pie ? {} : { x: { stacked: !!o.stack, grid: { display: false }, ticks: { color: txt, maxRotation: 0, autoSkipPadding: 14 } }, y: { stacked: !!o.stack, beginAtZero: true, grid: { color: grid }, ticks: { color: txt } } } };
+    CH.push(new Chart(el, { type, data, options: opt }));
+  }
+  const killCharts = () => { CH.forEach(c => { try { c.destroy(); } catch (_) { } }); CH = []; };
+  const G = '#2e9e5b', O = '#f29d1f', B = '#2d6edf', V = '#7a5af8';
+
+  /* ---------- Pages ---------- */
+  const UI = { filter: 'all', q: '', sort: 'urg', period: 30, scount: false, sq: '', st: 'all', from: '', to: '', page: 0, bucket: 'week' };
+  const TITLES = {
+    accueil: ['Accueil', 'Le résumé de ton shop en un coup d\'œil'], stock: ['Stock', 'Combien il reste de chaque bloc'],
+    inventaire: ['Faire l\'inventaire', 'Note ce que tu as compté dans les coffres'], commande: ['À commander', 'Ce qu\'il faut remettre en rayon'],
+    profil: ['Profil', 'Tout savoir sur un joueur ou un bloc'], stats: ['Statistiques', 'Ventes, achats, joueurs, heures d\'affluence'], recherche: ['Recherche', 'Retrouve n\'importe quelle transaction'],
+    reglages: ['Réglages', 'Charger les données, sauvegarder, personnaliser']
+  };
+  let cur = 'accueil';
+  const hero = () => `<div class="hero" id="drop"><h2>📥 Charge tes données pour commencer</h2>
+    <p>Dépose ici le fichier <b>logs.csv</b> (l'onglet « Logs » de ton Google Sheet, exporté en CSV). Rien n'est envoyé sur Internet : tout reste sur ton ordinateur.</p>
+    <div class="row" style="justify-content:center"><button class="btn primary big" data-act="pick">Choisir le fichier</button><button class="btn big" data-act="demo">Essayer avec des données d'exemple</button></div></div>`;
+
+  const P = {};
+  P.accueil = () => {
+    if (!LOGS.length) return hero() + `<div class="card mt"><h2>Comment ça marche ?</h2><div class="steps mt">
+      <div class="step"><div><b>Charge tes logs</b><br><span class="muted">Dans Google Sheets : onglet « Logs » → Fichier → Télécharger → CSV. Puis dépose-le ici.</span></div></div>
+      <div class="step"><div><b>Fais ton premier inventaire</b><br><span class="muted">Va dans « Faire l'inventaire », compte tes coffres et note les chiffres. Le site calcule ensuite tout seul.</span></div></div>
+      <div class="step"><div><b>Regarde « À commander »</b><br><span class="muted">Le site te dit quels blocs sont presque épuisés et combien en remettre.</span></div></div></div></div>`;
+    const c = counts(), total = RES.length, counted = total - c.todo;
+    const urgent = RES.filter(r => r.status === 'order').sort((a, b) => a.fill - b.fill).slice(0, 8);
+    const k = (cl, t, n, s, f) => `<a class="card kpi ${cl}" href="#/stock" data-act="goto" data-f="${f}"><small>${t}</small><b>${fmt(n)}</b><span>${s}</span></a>`;
+    const day = ALL.dayList.slice(-1)[0];
+    return `<div class="grid g5">${k('red', 'À commander', c.order, 'sous le seuil', 'order')}${k('orange', 'À surveiller', c.watch, 'bientôt bas', 'watch')}${k('green', 'Stock OK', c.ok, 'rien à faire', 'ok')}${k('violet', 'À recompter', c.recount + c.nodate, 'chiffres douteux', 'recount')}${k('grey', 'Pas encore comptés', c.todo, `sur ${fmt(total)} blocs`, 'todo')}</div>
+    ${counted < total * 0.2 ? `<div class="callout mt">👋 <b>Prochaine étape :</b> fais ton premier inventaire (menu « Faire l'inventaire »). Tant qu'un bloc n'est pas compté, le site ne peut pas dire combien il en reste.</div>` : ''}
+    <div class="grid g2 mt"><div class="card"><h2>🚨 Les plus urgents</h2><p class="hint">Ces blocs sont sous leur seuil.</p>
+      ${urgent.length ? urgent.map(r => `<div class="urgent"><div class="sp"><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">${fmt(r.stock)} en stock · seuil ${fmt(r.thrUnits)}</span></div><div class="bar order"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div><b>+${fmt(r.toOrderStacks)} stacks</b></div>`).join('') + `<div class="mt"><a class="btn primary" href="#/commande">Voir toute la liste</a></div>` : `<div class="empty">${counted ? '🎉 Rien d\'urgent pour le moment.' : 'Compte tes blocs pour voir les urgences ici.'}</div>`}</div>
+    <div class="card"><h2>💰 Derniers jours</h2><p class="hint">Dernière transaction : ${dFmt(LAST)} (il y a ${ago(LAST)})</p>
+      <div class="grid g2"><div><span class="muted">Ventes ce jour-là</span><br><b style="font-size:22px">${gold(day.v)}</b></div><div><span class="muted">Achats ce jour-là</span><br><b style="font-size:22px">${gold(day.a)}</b></div></div>
+      <div class="chart short mt"><canvas id="c-home"></canvas></div></div></div>`;
+  };
+  P.accueil.after = () => { if (!ALL) return; const L = ALL.dayList.slice(-30); mk('c-home', 'bar', { labels: L.map(d => d.k.slice(5)), datasets: [{ label: 'Ventes', data: L.map(d => Math.round(d.v)), backgroundColor: G }, { label: 'Achats', data: L.map(d => Math.round(d.a)), backgroundColor: O }] }, { unit: ' g' }); };
+
+  const FILTERS = [['all', 'Tous'], ['order', 'À commander'], ['watch', 'À surveiller'], ['ok', 'OK'], ['recount', 'À recompter'], ['todo', 'Pas comptés']];
+  const RANK = { order: 0, recount: 1, watch: 2, nodate: 3, ok: 4, todo: 5 };
+  P.stock = () => {
+    if (!RES.length) return hero();
+    const c = counts();
+    return `<div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
+      <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th>Remplissage</th><th class="num">Seuil (stacks)</th><th class="num">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
+  };
+  function stockRows() {
+    let L = RES.filter(r => (UI.filter === 'all' || r.status === UI.filter || (UI.filter === 'recount' && r.status === 'nodate')) && (!UI.q || r.name.toLowerCase().includes(UI.q.toLowerCase())));
+    const s = UI.sort;
+    L.sort(s === 'az' ? (a, b) => a.name.localeCompare(b.name) : s === 'sales' ? (a, b) => b.sales30 - a.sales30 : s === 'days' ? (a, b) => (a.daysLeft == null) - (b.daysLeft == null) || a.daysLeft - b.daysLeft
+      : (a, b) => RANK[a.status] - RANK[b.status] || (a.fill || 0) - (b.fill || 0) || a.name.localeCompare(b.name));
+    $('#stock-body').innerHTML = L.length ? L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}${r.pending ? ' · <b>+' + fmt(r.pending) + ' en commande</b>' : ''}</span></td>
+      <td class="num">${r.stock == null ? '—' : fmt(r.stock)}</td><td class="num">${r.stacks == null ? '—' : nf1.format(r.stacks)}</td>
+      <td>${r.fill == null ? '' : `<div class="bar ${r.status}"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div>`}</td>
+      <td class="num">${fmt(r.thrStacks)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
+      : `<tr><td colspan="7" class="empty">Aucun bloc ne correspond.</td></tr>`;
+  }
+  P.stock.after = () => { $('#sort').value = UI.sort; stockRows(); $('#q').oninput = ev => { UI.q = ev.target.value; stockRows(); }; $('#sort').onchange = ev => { UI.sort = ev.target.value; stockRows(); }; };
+
+  P.inventaire = () => {
+    if (!RES.length) return hero();
+    return `<div class="callout">📝 <b>Comment faire ?</b> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</div>
+    <div class="card mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
+    <p class="hint mt">Astuce : la date compte ! Seules les ventes et achats <i>après</i> cette date seront retirés / ajoutés au stock.</p>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>`;
+  };
+  function invRows() {
+    const q = val('iq').toLowerCase(), only = $('#only').checked; UI.scount = only;
+    const keep = {}; $$('#inv-body tr').forEach(tr => { const g = x => $('[data-' + x + ']', tr).value; if (g('u') !== '' || g('t') !== '' || g('p') !== '' || g('l') !== '' || g('x') !== '') keep[tr.dataset.n] = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') }; });
+    const L = RES.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!only || r.status === 'todo' || keep[r.name]));
+    $('#inv-body').innerHTML = L.map(r => { const b = S.blocks[r.name] || {}, k = keep[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"><td><span class="name" data-edit="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
+      <td class="num">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
+      <td><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
+      <td><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
+      <td><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:92px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:92px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
+      <td><input type="number" min="0" step="1" class="num-in" data-u value="${e(k.u)}"></td>
+      <td><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; }).join('') || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
+  }
+  P.inventaire.after = () => {
+    invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows;
+    $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr) return; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
+      if (ev.target.hasAttribute('data-u') || ev.target.hasAttribute('data-t')) return;
+      const lot = Number(g('l').value) || k, p = g('p').value, s = g('s').value, x = g('x').value;
+      g('u').value = (p === '' && s === '' && x === '') ? '' : String(Math.round((Number(p) || 0) * lot + (Number(s) || 0) * k + (Number(x) || 0))); };
+  };
+  function saveCount() {
+    const T = new Date(val('ct')).getTime(); if (!T) return toast('❌ Choisis une date de comptage.');
+    let n = 0;
+    $$('#inv-body tr').forEach(tr => { const name = tr.dataset.n, u = $('[data-u]', tr).value, t = $('[data-t]', tr).value, l = $('[data-l]', tr).value; const b = S.blocks[name] = S.blocks[name] || {}; if (l !== '') b.lot = Number(l);
+      if (u !== '') { b.count = Number(u); b.countT = T; n++; } if (t !== '') b.threshold = Number(t); });
+    save(); recompute(); toast(`✅ ${n} bloc(s) enregistré(s)`); render();
+  }
+
+  P.commande = () => {
+    if (!RES.length) return hero();
+    const L = RES.filter(r => r.status === 'order' || r.status === 'watch').sort((a, b) => RANK[a.status] - RANK[b.status] || a.fill - b.fill);
+    const need = L.filter(r => r.rest > 0), tot = need.reduce((s, r) => s + r.restStacks, 0), todo = counts().todo;
+    const pend = S.orders.filter(o => !o.rt).sort((a, b) => a.t - b.t), done = S.orders.filter(o => o.rt).sort((a, b) => b.rt - a.rt).slice(0, 30);
+    const st = o => { const r = resOf(o.bloc); return r ? nf1.format(o.q / r.stack) : '?'; };
+    return `<div class="grid g4"><div class="card kpi red"><small>Blocs à commander</small><b>${need.length}</b><span>${need.filter(r => r.status === 'order').length} urgents</span></div><div class="card kpi gold"><small>Reste à commander</small><b>${fmt(tot)} stacks</b><span>≈ ${nf1.format(tot / 54)} double-coffres</span></div><div class="card kpi violet"><small>En attente de réception</small><b>${pend.length}</b><span>commande(s) passée(s)</span></div><div class="card kpi grey"><small>Pas encore comptés</small><b>${fmt(todo)}</b><span>invisibles dans cette liste</span></div></div>
+    <div class="card mt"><div class="row"><h2 class="sp">🛒 Liste de courses</h2><button class="btn" data-act="copy-order">📋 Copier la liste</button></div><p class="hint">Quantité = ce qu'il faut pour remplir le shop au maximum (${S.settings.maxStacks} stacks), moins ce qui est déjà commandé.</p>
+    ${L.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">En stock</th><th class="num">Déjà en commande (stacks)</th><th class="num">À commander (stacks)</th><th class="num">À commander (unités)</th><th>État</th><th></th></tr></thead><tbody>${L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span></td><td class="num">${fmt(r.stock)}</td><td class="num">${r.pending ? nf1.format(r.pending / r.stack) : '—'}</td><td class="num"><b>${r.rest ? fmt(r.restStacks) : '—'}</b></td><td class="num">${r.rest ? fmt(r.rest) : '—'}</td><td>${r.rest || !r.pending ? tag(r.status) : '<span class="tag recount">Déjà commandé</span>'}</td><td class="right">${r.rest ? `<button class="btn sm" data-act="quick-order" data-n="${e(r.name)}" data-q="${r.rest}">Commandé</button> ` : ''}<button class="btn sm" data-act="quick-refill" data-n="${e(r.name)}" data-q="${r.toOrderUnits}">J'ai rempli</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">🎉 Rien à commander.${todo ? ' (Compte tes blocs pour que le site puisse t\'alerter.)' : ''}</div>`}</div>
+    <div class="card mt"><h2>📦 Commandes aux fournisseurs</h2><p class="hint">Note ce que tu as commandé. Le stock n'augmente qu'une fois la commande marquée « Reçue ».</p>
+    <div class="row"><input id="ob" list="dl-b" placeholder="Bloc" class="search"><input id="oq" type="number" min="1" class="num-in" placeholder="Quantité"><select id="ou"><option value="s">stacks</option><option value="u">unités</option></select><input id="of" placeholder="Fournisseur (facultatif)"><input id="on" placeholder="Note (facultatif)"><button class="btn primary" data-act="add-order">Ajouter la commande</button></div>
+    <h3 style="margin:18px 0 8px;font-size:15px">⏳ En attente de réception</h3>
+    ${pend.length ? `<table class="tbl"><thead><tr><th>Passée le</th><th>Bloc</th><th class="num">Stacks</th><th class="num">Unités</th><th>Fournisseur</th><th>Note</th><th></th></tr></thead><tbody>${pend.map(o => `<tr><td>${dFmt(o.t)}</td><td><span class="name" data-block="${e(o.bloc)}">${e(o.bloc)}</span></td><td class="num">${st(o)}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td><td>${e(o.note)}</td><td class="right"><button class="btn sm primary" data-act="order-recv" data-id="${o.id}">✔ Reçue</button> <button class="btn sm danger" data-act="order-del" data-id="${o.id}" title="Supprimer">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucune commande en attente.</div>'}
+    ${done.length ? `<h3 style="margin:18px 0 8px;font-size:15px">✅ Déjà reçues</h3><table class="tbl"><thead><tr><th>Reçue le</th><th>Bloc</th><th class="num">Unités</th><th>Fournisseur</th><th></th></tr></thead><tbody>${done.map(o => `<tr><td>${dFmt(o.rt)}</td><td>${e(o.bloc)}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td><td class="right"><button class="btn sm" data-act="order-undo" data-id="${o.id}" title="Remet la commande en attente et retire le stock ajouté">↩ Annuler la réception</button></td></tr>`).join('')}</tbody></table>` : ''}</div>
+    <div class="card mt"><h2>📒 Journal des réapprovisionnements</h2><p class="hint">Quand tu remets des blocs dans un shop (sans commande), note-le ici pour que le stock soit mis à jour. Les commandes reçues apparaissent aussi ici.</p>
+    <div class="row"><input id="rf-b" list="dl-b" placeholder="Bloc" class="search"><datalist id="dl-b">${RES.map(r => `<option value="${e(r.name)}">`).join('')}</datalist><input id="rf-q" type="number" min="1" class="num-in" placeholder="Quantité"><select id="rf-u"><option value="s">stacks</option><option value="u">unités</option></select><input id="rf-n" placeholder="Note (facultatif)"><button class="btn primary" data-act="add-refill">Ajouter</button></div>
+    <div class="mt">${S.refills.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Bloc</th><th class="num">Unités</th><th>Note</th><th></th></tr></thead><tbody>${S.refills.slice().sort((a, b) => b.t - a.t).slice(0, 100).map(r => `<tr><td>${dFmt(r.t)}</td><td>${e(r.bloc)}</td><td class="num">${fmt(r.q)}</td><td>${e(r.note)}</td><td><button class="btn sm danger" data-act="del-refill" data-id="${r.id}">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun réapprovisionnement noté.</div>'}</div></div>`;
+  };
+  function addRefill(name, q, note) {
+    const r = resOf(name); if (!r) return toast('❌ Bloc inconnu : ajoute-le d\'abord dans Réglages.');
+    if (!(q > 0)) return toast('❌ Quantité invalide.');
+    S.refills.push({ id: Date.now() + Math.random(), t: Date.now(), bloc: name, q: Math.round(q), note: note || '' });
+    save(); recompute(); render(); toast('✅ Réapprovisionnement noté');
+  }
+
+
+  function addOrder(name, q, fo, note) {
+    if (!resOf(name)) return toast('❌ Bloc inconnu : ajoute-le d\'abord dans Réglages.');
+    if (!(q > 0)) return toast('❌ Quantité invalide.');
+    S.orders.push({ id: Date.now() + Math.random(), t: Date.now(), bloc: name, q: Math.round(q), fo: fo || '', note: note || '', rt: 0 });
+    save(); recompute(); render(); toast('✅ Commande notée (en attente)');
+  }
+  function recvOrder(id) {
+    const o = S.orders.find(x => String(x.id) === id); if (!o || o.rt) return;
+    o.rt = Date.now(); S.refills.push({ id: Date.now() + Math.random(), t: o.rt, bloc: o.bloc, q: o.q, note: 'Commande reçue' + (o.fo ? ' (' + o.fo + ')' : ''), orderId: o.id });
+    save(); recompute(); render(); toast('✅ Reçue : le stock est mis à jour');
+  }
+  function undoOrder(id) {
+    const o = S.orders.find(x => String(x.id) === id); if (!o) return;
+    o.rt = 0; S.refills = S.refills.filter(r => r.orderId !== o.id); save(); recompute(); render(); toast('↩ Commande remise en attente');
+  }
+
+  /* --- Statistiques --- */
+  const PER = [[7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [0, 'Tout']];
+  const periodLogs = () => UI.period ? LOGS.filter(l => l.t > LAST - UI.period * DAY) : LOGS;
+  P.stats = () => {
+    if (!LOGS.length) return hero();
+    const L = periodLogs(), A = C.analyze(L), net = A.sales - A.buys;
+    const kp = (cl, t, v, s) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`;
+    return `<div class="row"><div class="pills">${PER.map(([d, l]) => `<button class="pill ${UI.period === d ? 'on' : ''}" data-act="period" data-d="${d}">${l}</button>`).join('')}</div><span class="sp"></span><span class="muted">Du ${dShort(A.first)} au ${dShort(A.last)}</span></div>
+    <div class="grid g5 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
+    <div class="grid g2 mt"><div class="card"><h2>📈 Ventes et achats par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
+    <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div>
+    <div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
+    <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div>
+    <div class="card"><h2>🏆 Blocs qui rapportent le plus</h2><p class="hint">Ventes en or</p><div class="chart tall"><canvas id="c-top"></canvas></div></div>
+    <div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div></div>
+    <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il y a de transactions.</p>${heat(A)}</div>
+    <div class="grid g2 mt"><div class="card"><h2>📦 Les blocs les plus vendus (quantité)</h2>${tbl(Array.from(A.blocks.values()).sort((a, b) => b.qv - a.qv).slice(0, 15), 'block')}</div>
+    <div class="card"><h2>👥 Joueurs qui vendent le plus au shop</h2><p class="hint">Ils t'apportent des blocs (achats du shop).</p>${tbl(Array.from(A.players.values()).sort((a, b) => b.a - a.a).slice(0, 15), 'player', 'a')}</div></div>`;
+  };
+  function tbl(rows, kind, f) {
+    f = f || 'v'; return `<table class="tbl"><thead><tr><th>${kind === 'block' ? 'Bloc' : 'Joueur'}</th><th class="num">${kind === 'block' ? 'Quantité' : 'Or'}</th><th class="num">${kind === 'block' ? 'Or' : 'Transactions'}</th></tr></thead><tbody>${rows.map(r => `<tr><td><span class="name" data-${kind}="${e(r.name)}">${e(r.name)}</span></td><td class="num">${kind === 'block' ? fmt(r.qv) : gold(r[f])}</td><td class="num">${kind === 'block' ? gold(r.v) : fmt(r.n)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">—</td></tr>'}</tbody></table>`;
+  }
+  function heat(A) {
+    const mx = Math.max(1, ...A.heat.flat()), D = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+    let h = '<div class="heat"><div class="h"></div>' + Array.from({ length: 24 }, (_, i) => `<div class="h">${i % 3 === 0 ? i + 'h' : ''}</div>`).join('');
+    A.heat.forEach((row, w) => { h += `<div class="h" style="justify-content:start">${D[w]}</div>` + row.map((v, i) => `<div title="${D[w]} ${i}h : ${v} transactions" style="background:rgba(45,110,223,${v ? 0.08 + 0.92 * v / mx : 0.04})"></div>`).join(''); });
+    return h + '</div>';
+  }
+  P.stats.after = () => {
+    if (!LOGS.length) return; const A = C.analyze(periodLogs());
+    mk('c-day', 'line', { labels: A.dayList.map(d => d.k.slice(5)), datasets: [{ label: 'Ventes', data: A.dayList.map(d => Math.round(d.v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: A.dayList.map(d => Math.round(d.a)), borderColor: O, tension: .3, pointRadius: 0 }] }, { unit: ' g' });
+    const W = C.bucketDays(A.dayList, UI.bucket);
+    mk('c-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Ventes', data: W.map(w => Math.round(w.v)), backgroundColor: G }, { label: 'Achats', data: W.map(w => Math.round(w.a)), backgroundColor: O }] }, { unit: ' g' });
+    mk('c-hour', 'bar', { labels: A.hours.map((_, i) => i + 'h'), datasets: [{ label: 'Transactions', data: A.hours.map(h => h.n), backgroundColor: B }] });
+    mk('c-wd', 'bar', { labels: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'], datasets: [{ label: 'Transactions', data: A.wd.map(h => h.n), backgroundColor: V }] });
+    const tb = Array.from(A.blocks.values()).sort((a, b) => b.v - a.v).slice(0, 12), tc = Array.from(A.players.values()).sort((a, b) => b.v - a.v).slice(0, 12);
+    mk('c-top', 'bar', { labels: tb.map(b => b.name), datasets: [{ label: 'Ventes', data: tb.map(b => Math.round(b.v)), backgroundColor: G }] }, { h: true, unit: ' g' });
+    mk('c-cli', 'bar', { labels: tc.map(b => b.name), datasets: [{ label: 'Dépensé', data: tc.map(b => Math.round(b.v)), backgroundColor: B }] }, { h: true, unit: ' g' });
+  };
+
+  /* --- Profil (joueur ou bloc) --- */
+  const kpi = (cl, t, v, sub) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${sub || '&nbsp;'}</span></div>`;
+  const cc = (id, title, hint, cls) => `<div class="card"><h2>${title}</h2><p class="hint">${hint || '&nbsp;'}</p><div class="chart ${cls || ''}"><canvas id="${id}"></canvas></div></div>`;
+  const players = () => ALL ? Array.from(ALL.players.values()) : [];
+  const rankOf = (list, key, name) => list.slice().sort((a, b) => b[key] - a[key]).findIndex(x => x.name === name) + 1;
+  const PAL = [G, B, O, V, '#d64545', '#14b8a6', '#8b95a8'];
+  let PF = null;
+  function goProfile(kind, name) { if (dlg.open) closeModal(); UI.pf = { kind, name }; UI.pfk = kind; if (location.hash === '#/profil') render(); else location.hash = '#/profil'; }
+  function bucketLogs(ls, mode) {
+    const m = new Map();
+    for (const l of ls) {
+      let key, label; if (mode === 'month') { const d = new Date(l.t); key = d.getFullYear() + '-' + pad(d.getMonth() + 1); label = key; } else { const w = C.weekStart(l.t); key = C.dayKey(w.getTime()); label = pad(w.getDate()) + '/' + pad(w.getMonth() + 1); }
+      let B2 = m.get(key); if (!B2) m.set(key, B2 = { key, label, qa: 0, qv: 0, a: 0, v: 0 });
+      if (l.ty === 'V') { B2.qv += l.q; B2.v += l.g; } else { B2.qa += l.q; B2.a += l.g; }
+    }
+    return Array.from(m.values()).sort((a, b) => a.key < b.key ? -1 : 1);
+  }
+  const txTable = (rows, who) => `<div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>${who ? 'Joueur' : 'Bloc'}</th><th class="num">Quantité</th><th class="num">Total</th></tr></thead><tbody>${rows.map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="tag ${l.ty === 'V' ? 'ok' : 'watch'}">${l.ty === 'V' ? 'Vente' : 'Achat'}</span></td><td><span class="name" ${who ? `data-player="${e(l.p)}"` : `data-block="${e(l.b)}"`}>${e(who ? l.p : l.b)}</span></td><td class="num">${fmt(l.q)}</td><td class="num">${nf2.format(l.g)} g</td></tr>`).join('') || '<tr><td colspan="5" class="empty">—</td></tr>'}</tbody></table></div>`;
+  const bucketPills = () => `<div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Par semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Par mois</button></div>`;
+  const maxIdx = arr => arr.reduce((bi, x, i) => x > arr[bi] ? i : bi, 0);
+  const WD = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+
+  function playerView(name) {
+    const ls = LOGS.filter(l => l.p === name);
+    if (!ls.length) return `<div class="card empty">Aucun joueur nommé « ${e(name)} ».</div>`;
+    const A = C.analyze(ls), all = players(), spanD = Math.max(1, Math.round((A.last - A.first) / DAY) + 1), idle = (LAST - A.last) / DAY;
+    const tagS = idle > 30 ? `<span class="tag todo">Inactif depuis ${Math.round(idle)} j</span>` : (LAST - A.first) < 30 * DAY ? '<span class="tag auto">Nouveau</span>' : '<span class="tag ok">Actif</span>';
+    const shopAvg = ALL.nSales ? ALL.sales / ALL.nSales : 0, basket = A.nSales ? A.sales / A.nSales : 0;
+    const bestDay = A.dayList.reduce((b, d) => !b || d.n > b.n ? d : b, null), bh = maxIdx(A.hours.map(h => h.n)), bw = maxIdx(A.wd.map(h => h.n));
+    PF = { kind: 'joueur', name, A, ls };
+    return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">🧑 ${e(name)}</h2>${tagS}</div><p class="muted">Premier achat le ${dShort(A.first)} · dernière activité le ${dShort(A.last)} (il y a ${ago(A.last)})</p></div>
+    <div class="grid g5 mt">${kpi('green', 'A dépensé', gold(A.sales), `${fmt(A.nSales)} achats · n°${rankOf(all, 'v', name)} sur ${fmt(all.length)}`)}${kpi('', 'T\'a vendu', gold(A.buys), `${fmt(A.nBuys)} ventes au shop · n°${rankOf(all, 'a', name)}`)}${kpi('gold', 'Transactions', fmt(A.n), `sur ${spanD} jours`)}${kpi('violet', 'Panier moyen', gold(basket), `moyenne du shop : ${gold(shopAvg)}`)}${kpi('grey', 'Blocs différents', fmt(A.blocks.size), 'achetés ou vendus')}
+    ${kpi('orange', 'Jours actifs', fmt(A.dayList.length), `${Math.round(A.dayList.length / spanD * 100)} % des jours`)}${kpi('', 'Heure favorite', bh + ' h', `${fmt(A.hours[bh].n)} transactions`)}${kpi('', 'Jour favori', WD[bw], `${fmt(A.wd[bw].n)} transactions`)}${kpi('green', 'Record en un jour', bestDay ? fmt(bestDay.n) + ' trans.' : '—', bestDay ? dShort(bestDay.t) : '')}${kpi('grey', 'Solde pour le shop', gold(A.sales - A.buys), 'ventes − achats')}</div>
+    <div class="row mt"><span class="sp"></span>${bucketPills()}</div>
+    <div class="grid g2 mt">${cc('p-week', '📅 Ses dépenses dans le temps', 'Or dépensé (vert) et or reçu du shop (orange)')}${cc('p-cum', '📈 Total dépensé depuis le début', 'Cumul en or')}${cc('p-hour', '🕒 À quelle heure ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-top', '🏆 Ses blocs favoris', 'Or dépensé par bloc', 'tall')}${cc('p-share', '🥧 Répartition de ses dépenses', 'Les 6 blocs principaux', 'tall')}</div>
+    <div class="card mt"><h2>🔥 Ses heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il vient à ce moment.</p>${heat(A)}</div>
+    <div class="grid g2 mt"><div class="card"><h2>📦 Détail par bloc</h2><div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Acheté</th><th class="num">Dépensé</th><th class="num">Vendu au shop</th><th class="num">Reçu</th></tr></thead><tbody>${Array.from(A.blocks.values()).sort((a, b) => (b.v + b.a) - (a.v + a.a)).map(b => `<tr><td><span class="name" data-block="${e(b.name)}">${e(b.name)}</span></td><td class="num">${fmt(b.qv)}</td><td class="num">${gold(b.v)}</td><td class="num">${fmt(b.qa)}</td><td class="num">${gold(b.a)}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><h2>🧾 Ses dernières transactions</h2>${txTable(ls.slice(-30).reverse(), false)}</div></div>`;
+  }
+
+  function blockView(name) {
+    const r = resOf(name), ls = BYB.get(name) || [];
+    if (!r) return `<div class="card empty">Aucun bloc nommé « ${e(name)} ».</div>`;
+    const A = C.analyze(ls), blocks = ALL ? Array.from(ALL.blocks.values()) : [], b = S.blocks[name] || {};
+    let sq = 0, sg = 0, bq = 0, bg = 0, lastV = null; const cl = new Map(), sel = new Map();
+    for (const l of ls) { if (l.ty === 'V') { sq += l.q; sg += l.g; lastV = l; cl.set(l.p, (cl.get(l.p) || 0) + l.g); } else { bq += l.q; bg += l.g; sel.set(l.p, (sel.get(l.p) || 0) + l.g); } }
+    const pS = sq ? sg / sq : 0, pB = bq ? bg / bq : 0, ords = S.orders.filter(o => o.bloc === name).sort((a, b) => b.t - a.t), refs = S.refills.filter(x => x.bloc === name).sort((a, b) => b.t - a.t);
+    PF = { kind: 'bloc', name, A, ls, cl, sel };
+    return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">📦 ${e(name)}</h2>${tag(r.status)}<button class="btn" data-act="edit-block" data-n="${e(name)}">✏️ Compter / modifier</button></div>
+    <p class="muted">Stack de ${r.stack}${b.lot ? ' · lot de vente : ' + b.lot : ''} · seuil ${fmt(r.thrStacks)} stacks${r.thrAuto ? ' (auto)' : ''} · capacité ${fmt(r.maxUnits)} unités${ls.length ? ' · première transaction le ' + dShort(A.first) : ''}</p></div>
+    <div class="grid g5 mt">${kpi(r.status === 'order' ? 'red' : r.status === 'watch' ? 'orange' : 'green', 'Stock actuel', r.stock == null ? '—' : fmt(r.stock), r.stock == null ? 'pas encore compté' : nf1.format(r.stacks) + ' stacks · ' + Math.round(r.fill * 100) + ' % plein')}${kpi('orange', 'Jours restants', r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft), `≈ ${nf1.format(r.perDay)} vendus / jour`)}${kpi('violet', 'En commande', fmt(r.pending), r.pending ? nf1.format(r.pending / r.stack) + ' stacks en attente' : 'rien en attente')}${kpi('green', 'Chiffre d\'affaires', gold(sg), `${fmt(sq)} unités vendues` + (blocks.length ? ` · n°${rankOf(blocks, 'v', name)} sur ${blocks.length}` : ''))}${kpi('', 'Dépensé en achats', gold(bg), `${fmt(bq)} unités rachetées aux joueurs`)}
+    ${kpi('gold', 'Prix de vente actuel', lastV ? nf2.format(lastV.pu) + ' g' : '—', pS ? `moyenne : ${nf2.format(pS)} g / unité` : '')}${kpi('', 'Prix d\'achat moyen', pB ? nf2.format(pB) + ' g' : '—', pS && pB ? `marge : ${nf2.format(pS - pB)} g / unité` : 'pas de rachat')}${kpi('grey', 'Ventes sur 30 jours', fmt(r.sales30), 'unités')}${kpi('violet', 'Clients différents', fmt(cl.size), 'ont acheté ce bloc')}${kpi('grey', 'Transactions', fmt(A.n), `${fmt(A.nSales)} ventes · ${fmt(A.nBuys)} achats`)}</div>
+    ${ls.length ? `<div class="row mt"><span class="sp"></span>${bucketPills()}</div>
+    <div class="grid g2 mt">${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
+    ${sel.size ? `<div class="grid g2 mt">${cc('p-sel', '📥 Qui rapporte ce bloc au shop ?', 'Or payé aux joueurs qui te le vendent', 'tall')}<div class="card"><h2>🕑 Les 5 plus gros acheteurs</h2>${Array.from(cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v]) => `<div class="urgent"><div class="sp"><span class="name" data-player="${e(n)}">${e(n)}</span></div><b>${gold(v)}</b></div>`).join('')}</div></div>` : ''}
+    <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Quand ce bloc se vend le plus.</p>${heat(A)}</div>` : '<div class="callout mt">Ce bloc n\'a encore aucune transaction.</div>'}
+    <div class="grid g2 mt"><div class="card"><h2>🚚 Commandes et réapprovisionnements</h2>${ords.length || refs.length ? `<table class="tbl"><tbody>${ords.map(o => `<tr><td>${dFmt(o.rt || o.t)}</td><td>${o.rt ? '<span class="tag ok">Commande reçue</span>' : '<span class="tag recount">Commande en attente</span>'}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td></tr>`).join('')}${refs.filter(x => !x.orderId).map(x => `<tr><td>${dFmt(x.t)}</td><td><span class="tag auto">Réappro</span></td><td class="num">${fmt(x.q)}</td><td>${e(x.note)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Rien pour ce bloc.</div>'}</div>
+    <div class="card"><h2>🧾 Dernières transactions</h2>${txTable(ls.slice(-30).reverse(), true)}</div></div>`;
+  }
+
+  P.profil = () => {
+    if (!LOGS.length) return hero();
+    const pf = UI.pf, k = UI.pfk || 'joueur', plist = players(), blist = Array.from(ALL.blocks.values());
+    const bar = `<div class="card"><div class="row"><div class="pills"><button class="pill ${k === 'joueur' ? 'on' : ''}" data-act="pf-kind" data-k="joueur">🧑 Joueur</button><button class="pill ${k === 'bloc' ? 'on' : ''}" data-act="pf-kind" data-k="bloc">📦 Bloc</button></div><input class="search sp" id="pf-q" list="dl-pf" autocomplete="off" placeholder="${k === 'bloc' ? 'Nom d\'un bloc…' : 'Pseudo d\'un joueur…'} (puis Entrée)"><datalist id="dl-pf">${(k === 'bloc' ? RES.map(r => r.name) : plist.map(p => p.name)).map(n => `<option value="${e(n)}">`).join('')}</datalist></div></div>`;
+    if (!pf) {
+      PF = null;
+      const tp = plist.slice().sort((a, b) => b.v - a.v).slice(0, 14), tb = blist.slice().sort((a, b) => b.v - a.v).slice(0, 14);
+      return bar + `<div class="grid g2 mt"><div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Clique sur un nom pour ouvrir son profil.</p><div class="pills">${tp.map(p => `<button class="pill" data-player="${e(p.name)}">${e(p.name)}</button>`).join('')}</div></div><div class="card"><h2>📦 Blocs les plus rentables</h2><p class="hint">Clique sur un bloc pour ouvrir son profil.</p><div class="pills">${tb.map(b => `<button class="pill" data-block="${e(b.name)}">${e(b.name)}</button>`).join('')}</div></div></div>`;
+    }
+    return bar + '<div class="mt"></div>' + (pf.kind === 'bloc' ? blockView(pf.name) : playerView(pf.name));
+  };
+  P.profil.after = () => {
+    if (!LOGS.length) return;
+    $('#pf-q').onchange = ev => { const v = ev.target.value.trim().toLowerCase(); if (!v) return; const k = UI.pfk || 'joueur', pool = k === 'bloc' ? RES.map(r => r.name) : players().map(p => p.name); const hit = pool.find(n => n.toLowerCase() === v) || pool.find(n => n.toLowerCase().includes(v)); if (hit) goProfile(k, hit); else toast('❌ Rien trouvé pour « ' + ev.target.value + ' »'); };
+    if (!PF) return; const { A, ls } = PF;
+    mk('p-hour', 'bar', { labels: A.hours.map((_, i) => i + 'h'), datasets: [{ label: 'Transactions', data: A.hours.map(h => h.n), backgroundColor: B }] });
+    mk('p-wd', 'bar', { labels: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'], datasets: [{ label: 'Transactions', data: A.wd.map(h => h.n), backgroundColor: V }] });
+    if (PF.kind === 'joueur') {
+      const W = C.bucketDays(A.dayList, UI.bucket); let cum = 0;
+      mk('p-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Dépensé', data: W.map(w => Math.round(w.v)), backgroundColor: G }, { label: 'Reçu du shop', data: W.map(w => Math.round(w.a)), backgroundColor: O }] }, { unit: ' g' });
+      mk('p-cum', 'line', { labels: A.dayList.map(d => d.k.slice(2)), datasets: [{ label: 'Total dépensé', data: A.dayList.map(d => Math.round(cum += d.v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .25, pointRadius: 0 }] }, { unit: ' g' });
+      const tb = Array.from(A.blocks.values()).sort((a, b) => b.v - a.v).filter(b => b.v > 0).slice(0, 10);
+      mk('p-top', 'bar', { labels: tb.map(b => b.name), datasets: [{ label: 'Dépensé', data: tb.map(b => Math.round(b.v)), backgroundColor: G }] }, { h: true, unit: ' g' });
+      const all = Array.from(A.blocks.values()).filter(b => b.v > 0).sort((a, b) => b.v - a.v), top = all.slice(0, 6), rest = all.slice(6).reduce((s, b) => s + b.v, 0);
+      mk('p-share', 'doughnut', { labels: top.map(b => b.name).concat(rest ? ['Autres'] : []), datasets: [{ data: top.map(b => Math.round(b.v)).concat(rest ? [Math.round(rest)] : []), backgroundColor: PAL, borderWidth: 0 }] }, { unit: ' g' });
+    } else {
+      const W = bucketLogs(ls, UI.bucket), d = new Map();
+      for (const l of ls) { const k = C.dayKey(l.t); let x = d.get(k); if (!x) d.set(k, x = { sg: 0, sq: 0, bg: 0, bq: 0 }); if (l.ty === 'V') { x.sg += l.g; x.sq += l.q; } else { x.bg += l.g; x.bq += l.q; } }
+      const days = Array.from(d.keys()).sort();
+      mk('p-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Vendu', data: W.map(w => w.qv), backgroundColor: G }, { label: 'Racheté', data: W.map(w => w.qa), backgroundColor: O }] }, { unit: ' unités' });
+      mk('p-rev', 'line', { labels: W.map(w => w.label), datasets: [{ label: 'Chiffre d\'affaires', data: W.map(w => Math.round(w.v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .25, pointRadius: 0 }] }, { unit: ' g' });
+      mk('p-price', 'line', { labels: days.map(k => k.slice(2)), datasets: [{ label: 'Prix de vente', data: days.map(k => d.get(k).sq ? +(d.get(k).sg / d.get(k).sq).toFixed(3) : null), borderColor: G, spanGaps: true, tension: .2, pointRadius: 0 }, { label: 'Prix d\'achat', data: days.map(k => d.get(k).bq ? +(d.get(k).bg / d.get(k).bq).toFixed(3) : null), borderColor: O, spanGaps: true, tension: .2, pointRadius: 0 }] }, { unit: ' g' });
+      const tc = Array.from(PF.cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10), ts = Array.from(PF.sel.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
+      mk('p-cli', 'bar', { labels: tc.map(x => x[0]), datasets: [{ label: 'Dépensé', data: tc.map(x => Math.round(x[1])), backgroundColor: B }] }, { h: true, unit: ' g' });
+      mk('p-sel', 'bar', { labels: ts.map(x => x[0]), datasets: [{ label: 'Reçu', data: ts.map(x => Math.round(x[1])), backgroundColor: O }] }, { h: true, unit: ' g' });
+    }
+  };
+
+  /* --- Recherche --- */
+  const PS = 50;
+  P.recherche = () => !LOGS.length ? hero() : `<div class="card"><div class="row"><input class="search" id="sq" placeholder="🔎 Joueur ou bloc…" value="${e(UI.sq)}"><select id="st"><option value="all">Ventes et achats</option><option value="V">Ventes seulement</option><option value="A">Achats seulement</option></select><label>du <input type="date" id="sf" value="${UI.from}"></label><label>au <input type="date" id="sto" value="${UI.to}"></label></div><div id="sres" class="mt"></div></div>`;
+  function searchRows() {
+    const q = UI.sq.toLowerCase(), f = UI.from ? new Date(UI.from).getTime() : 0, t = UI.to ? new Date(UI.to).getTime() + DAY : Infinity;
+    const L = []; for (let i = LOGS.length - 1; i >= 0; i--) { const l = LOGS[i]; if (l.t < f) break; if (l.t >= t) continue; if (UI.st !== 'all' && l.ty !== UI.st) continue; if (q && !l.b.toLowerCase().includes(q) && !l.p.toLowerCase().includes(q)) continue; L.push(l); }
+    const pages = Math.max(1, Math.ceil(L.length / PS)); UI.page = Math.min(UI.page, pages - 1);
+    const sum = L.reduce((s, l) => s + l.g, 0);
+    $('#sres').innerHTML = `<div class="row"><b>${fmt(L.length)} résultat(s)</b><span class="muted">· total ${gold(sum)}</span><span class="sp"></span><button class="btn sm" data-act="pg" data-d="-1" ${UI.page ? '' : 'disabled'}>◀</button><span>Page ${UI.page + 1} / ${pages}</span><button class="btn sm" data-act="pg" data-d="1" ${UI.page < pages - 1 ? '' : 'disabled'}>▶</button></div>
+    <div class="scroll mt"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Bloc</th><th class="num">Quantité</th><th>Joueur</th><th class="num">Prix unité</th><th class="num">Total</th></tr></thead><tbody>${L.slice(UI.page * PS, UI.page * PS + PS).map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="tag ${l.ty === 'V' ? 'ok' : 'watch'}">${l.ty === 'V' ? 'Vente' : 'Achat'}</span></td><td><span class="name" data-block="${e(l.b)}">${e(l.b)}</span></td><td class="num">${fmt(l.q)}</td><td><span class="name" data-player="${e(l.p)}">${e(l.p)}</span></td><td class="num">${nf2.format(l.pu)}</td><td class="num">${nf2.format(l.g)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Aucun résultat.</td></tr>'}</tbody></table></div>`;
+  }
+  P.recherche.after = () => { if (!LOGS.length) return; $('#st').value = UI.st; searchRows();
+    $('#sq').oninput = ev => { UI.sq = ev.target.value; UI.page = 0; searchRows(); }; $('#st').onchange = ev => { UI.st = ev.target.value; UI.page = 0; searchRows(); };
+    $('#sf').onchange = ev => { UI.from = ev.target.value; UI.page = 0; searchRows(); }; $('#sto').onchange = ev => { UI.to = ev.target.value; UI.page = 0; searchRows(); }; };
+
+  /* --- Réglages --- */
+  P.reglages = () => `<div class="grid g2"><div class="card"><h2>📥 Données (logs)</h2>
+    <p class="hint">${LOGS.length ? `${fmt(LOGS.length)} transactions chargées (${S.meta.source || '?'}, le ${dFmt(S.meta.loadedAt)}). Dernière : ${dFmt(LAST)}.` : 'Aucune donnée chargée.'}</p>
+    <div class="hero" id="drop" style="padding:22px"><p style="margin:0 0 10px">Dépose ton fichier <b>.csv</b> ici</p><button class="btn primary" data-act="pick">Choisir un fichier</button></div>
+    <label class="f">Ou depuis un lien Google Sheets « publié sur le web » (CSV) <small>— le bouton se mettra à jour tout seul à chaque clic</small></label>
+    <div class="row"><input class="field sp" id="url" placeholder="https://docs.google.com/spreadsheets/d/e/…/pub?output=csv" value="${e(S.settings.csvUrl || DEFAULT_CSV)}"><button class="btn" data-act="load-url">Actualiser</button></div>
+    <p class="hint mt">Astuce : si un fichier <code>data/logs.csv</code> existe à côté du site, il est chargé automatiquement au démarrage.</p>
+    <button class="btn mt" data-act="demo">🧪 Charger des données d'exemple</button></div>
+    <div class="card"><h2>🎛️ Paramètres</h2>
+    <label class="f">Capacité d'un shop (en stacks) <small>— 108 = double coffre + tonneau</small></label><input type="number" class="field" id="s-max" min="1" value="${S.settings.maxStacks}">
+    <label class="f">Jours de stock à garder en réserve <small>— sert à calculer les seuils automatiques</small></label><input type="number" class="field" id="s-cover" min="1" value="${S.settings.coverDays}">
+    <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-settings">Enregistrer</button></div>
+    <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
+    <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
+    <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">Tes comptages, seuils et réapprovisionnements sont gardés dans ce navigateur. Fais une sauvegarde de temps en temps !</p>
+    <div class="row"><button class="btn" data-act="export">⬇️ Télécharger une sauvegarde</button><button class="btn" data-act="import">⬆️ Restaurer une sauvegarde</button></div></div>
+    <div class="card"><h2>🗑️ Tout effacer</h2><p class="hint">Supprime les données, les comptages et les réglages de ce navigateur. Impossible d'annuler.</p><button class="btn danger" data-act="reset">Tout effacer</button></div></div>`;
+
+  /* ---------- Fiches (bloc / joueur) ---------- */
+  function openBlock(name) {
+    const r = resOf(name) || C.computeBlock(name, S.blocks[name], BYB.get(name), [], S.settings, LAST), b = S.blocks[name] || {}, ls = (BYB.get(name) || []).slice(-6).reverse();
+    modal(`<h2>${e(name)}</h2><p class="muted">${tag(r.status)} &nbsp; stack de ${r.stack} · ventes 30 j : ${fmt(r.sales30)} (≈ ${nf1.format(r.perDay)} / jour)${r.daysLeft != null ? ` · il reste ~${nf1.format(r.daysLeft)} jours` : ''}</p>
+    ${r.stock != null ? `<div class="callout mt">Stock estimé : <b>${fmt(r.stock)}</b> unités (${nf1.format(r.stacks)} stacks) = comptage ${fmt(b.count)} + achats ${fmt(r.buys)} + réappros ${fmt(r.ref)} − ventes ${fmt(r.sales)}</div>` : ''}
+    <div class="grid g2"><div><label class="f">Quantité comptée (unités)</label><input class="field" id="m-c" type="number" min="0" value="${e(b.count)}"></div><div><label class="f">Date du comptage</label><input class="field" id="m-t" type="datetime-local" value="${b.countT ? localInput(b.countT) : localInput(Date.now())}"></div>
+    <div><label class="f">Seuil (en stacks) <small>— vide = automatique (${C.autoThreshold(BYB.get(name) || [], r.stack, S.settings, LAST)})</small></label><input class="field" id="m-s" type="number" min="0" value="${e(b.threshold)}"></div><div><label class="f">Taille d'une stack <small>— vide = automatique (${C.autoStack(name)})</small></label><input class="field" id="m-k" type="number" min="1" value="${e(b.stack)}"></div></div>
+    ${ls.length ? `<label class="f">Dernières transactions</label><table class="tbl">${ls.map(l => `<tr><td>${dFmt(l.t)}</td><td>${l.ty === 'V' ? 'Vente' : 'Achat'}</td><td class="num">${fmt(l.q)}</td><td>${e(l.p)}</td></tr>`).join('')}</table>` : ''}
+    <div class="dlg-foot"><button type="button" class="btn" data-act="close">Fermer</button><button type="button" class="btn primary" data-act="save-block" data-n="${e(name)}">Enregistrer</button></div>`);
+  }
+  function saveBlock(name) {
+    const b = S.blocks[name] = S.blocks[name] || {}, set = (k, v) => { if (v === '') delete b[k]; else b[k] = Number(v); };
+    set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); const T = new Date(val('m-t')).getTime(); if (val('m-c') !== '') b.countT = T;
+    save(); recompute(); closeModal(); render(); toast('✅ Enregistré');
+  }
+  /* ---------- Données d'exemple ---------- */
+  function demoCSV() {
+    const names = ['Oak Log', 'Spruce Log', 'Birch Log', 'Glass', 'Stone', 'Cobblestone', 'White Concrete', 'Block of Iron', 'Block of Gold', 'Steak', 'Bread', 'Sand', 'Bamboo Block', 'Bricks', 'Stone Bricks', 'Oak Planks', 'Dirt', 'Gravel', 'Sea Lantern', 'Netherite Pickaxe', 'Diamond Sword', 'Ender Pearl', 'Hay Bale', 'Terracotta', 'Quartz Block'];
+    let s = 42; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const players = Array.from({ length: 40 }, (_, i) => ['Zenix', 'Lilou', 'Kaelo', 'Mira', 'Tomo', 'Nyx', 'Ravi', 'Elio'][i % 8] + (i + 1));
+    const rows = ['id,date,type,bloc,quantite,joueur,prix_unitaire,total']; let id = 1; const now = Date.now();
+    for (let d = 89; d >= 0; d--) for (let k = 0, n = 60 + Math.floor(rnd() * 80); k < n; k++) {
+      const wi = Math.floor(rnd() * rnd() * names.length), name = names[wi], t = new Date(now - d * DAY); const hr = Math.floor(8 + rnd() * rnd() * 16 + (rnd() < .3 ? 6 : 0)) % 24; t.setHours(hr, Math.floor(rnd() * 60), Math.floor(rnd() * 60));
+      const buy = rnd() < .18, st = C.autoStack(name), q = Math.max(1, Math.round(st * (0.5 + rnd() * 3))), pu = Math.round((0.05 + (wi % 7) * 0.12) * 100) / 100;
+      rows.push([id++, localInput(t.getTime()).replace('T', ' ') + ':00', buy ? 'Achat' : 'Vente', name, q, players[Math.floor(rnd() * rnd() * players.length)], pu, (q * pu).toFixed(2)].join(','));
+    }
+    return rows.join('\n');
+  }
+
+  /* ---------- Affichage ---------- */
+  function render() {
+    killCharts(); const c = counts(), pg = P[cur] ? cur : 'accueil';
+    $('#title').textContent = TITLES[pg][0]; $('#subtitle').textContent = TITLES[pg][1]; document.title = TITLES[pg][0] + ' — Banque de France';
+    $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === pg));
+    const nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order;
+    $('#side-foot').innerHTML = LOGS.length ? `${fmt(LOGS.length)} transactions<br>jusqu'au ${dShort(LAST)}` : 'Aucune donnée chargée';
+    const stale = LOGS.length && Date.now() - LAST > 2 * DAY;
+    $('#banner').innerHTML = stale ? `<div class="callout warn" style="margin-bottom:18px">⏳ Les données s'arrêtent le <b>${dFmt(LAST)}</b>. Va dans <a href="#/reglages"><u>Réglages</u></a> pour les actualiser.</div>` : '';
+    $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after();
+  }
+  function route() { cur = (location.hash.replace(/^#\/?/, '') || 'accueil'); if (!P[cur]) cur = 'accueil'; window.scrollTo(0, 0); render(); }
+  window.addEventListener('hashchange', route);
+
+  /* ---------- Actions (clics) ---------- */
+  function pickFile(cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = '.csv,.txt,.json'; i.onchange = () => { const f = i.files[0]; if (f) f.text().then(t => cb(t, f.name)); }; i.click(); }
+  const ACT = {
+    close: closeModal,
+    'pf-kind': el => { UI.pfk = el.dataset.k; render(); },
+    'edit-block': el => openBlock(el.dataset.n),
+    'add-order': () => { const r = resOf(val('ob')), k = val('ou') === 's' ? (r ? r.stack : 64) : 1; addOrder(val('ob'), Number(val('oq')) * k, val('of'), val('on')); },
+    'quick-order': el => addOrder(el.dataset.n, +el.dataset.q, '', ''),
+    'order-recv': el => recvOrder(el.dataset.id), 'order-undo': el => undoOrder(el.dataset.id),
+    'order-del': el => { if (!confirm('Supprimer cette commande ?')) return; S.orders = S.orders.filter(o => String(o.id) !== el.dataset.id); save(); recompute(); render(); }, pick: () => pickFile((t, n) => ingest(t, 'fichier ' + n)), demo: () => ingest(demoCSV(), 'données d\'exemple'),
+    goto: el => { UI.filter = el.dataset.f; },
+    filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount,
+    period: el => { UI.period = +el.dataset.d; render(); }, bucket: el => { UI.bucket = el.dataset.b; render(); },
+    pg: el => { UI.page += +el.dataset.d; searchRows(); },
+    'copy-order': () => { const L = RES.filter(r => r.status === 'order' || r.status === 'watch').sort((a, b) => RANK[a.status] - RANK[b.status]); copy('À commander :\n' + L.filter(r => r.rest > 0).map(r => `- ${r.name} : ${fmt(r.restStacks)} stacks (${fmt(r.rest)} unités)`).join('\n')); },
+    'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n')); },
+    'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
+    'del-refill': el => { const rf = S.refills.find(r => String(r.id) === el.dataset.id); if (rf && rf.orderId) { const o = S.orders.find(x => x.id === rf.orderId); if (o) o.rt = 0; } S.refills = S.refills.filter(r => String(r.id) !== el.dataset.id); save(); recompute(); render(); },
+    'save-block': el => saveBlock(el.dataset.n),
+    'save-settings': () => { S.settings.maxStacks = Math.max(1, +val('s-max') || 108); S.settings.coverDays = Math.max(1, +val('s-cover') || 5); save(); recompute(); render(); toast('✅ Réglages enregistrés'); },
+    'add-block': () => { const n = val('nb').trim(); if (!n) return; if (!S.extra.includes(n) && !resOf(n)) S.extra.push(n); save(); recompute(); render(); toast('✅ Bloc ajouté'); },
+    'load-url': async () => { const u = val('url').trim(); if (!u) return toast('❌ Colle d\'abord un lien.'); S.settings.csvUrl = u; save(); try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw 0; await ingest(await r.text(), 'lien Google Sheets'); } catch (_) { toast('❌ Lien inaccessible. Vérifie qu\'il est bien « publié sur le web » en CSV.'); } },
+    export: () => download('sauvegarde-shop-' + C.dayKey(Date.now()) + '.json', JSON.stringify(S, null, 1), 'application/json'),
+    import: () => pickFile(t => { try { const r = JSON.parse(t); if (!r.settings || !r.blocks) throw 0; S = Object.assign(DEF(), r); save(); recompute(); render(); toast('✅ Sauvegarde restaurée'); } catch (_) { toast('❌ Fichier de sauvegarde invalide.'); } }),
+    reset: async () => { if (!confirm('Tout effacer sur ce navigateur ? (comptages, seuils, données chargées)')) return; localStorage.removeItem(KEY); await IDB.set(null); S = DEF(); LOGS = []; recompute(); render(); toast('Tout est effacé.'); }
+  };
+  document.addEventListener('click', ev => {
+    const a = ev.target.closest('[data-act]'); if (a && ACT[a.dataset.act]) { ACT[a.dataset.act](a); if (a.dataset.act === 'goto') return; ev.preventDefault(); return; }
+    const ed = ev.target.closest('[data-edit]'); if (ed) return openBlock(ed.dataset.edit);
+    const b = ev.target.closest('[data-block]'); if (b) return goProfile('bloc', b.dataset.block);
+    const p = ev.target.closest('[data-player]'); if (p) goProfile('joueur', p.dataset.player);
+  });
+  document.addEventListener('dragover', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (d) { ev.preventDefault(); d.classList.add('drag'); } });
+  document.addEventListener('dragleave', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (d) d.classList.remove('drag'); });
+  document.addEventListener('drop', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (!d) return; ev.preventDefault(); d.classList.remove('drag'); const f = ev.dataTransfer.files[0]; if (f) f.text().then(t => ingest(t, 'fichier ' + f.name)); });
+
+  /* Thème */
+  const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('shopsite_theme', t); } catch (_) { } };
+  let th = 'light'; try { th = localStorage.getItem('shopsite_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (_) { }
+  setTheme(th);
+  $('#theme').onclick = () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); render(); };
+
+  /* ---------- Démarrage ---------- */
+  (async function start() {
+    const saved = await IDB.get('logs'); if (saved && saved.length) LOGS = saved;
+    recompute(); route();
+    try { /* chargement automatique de data/logs.csv s'il existe (nécessite le lanceur) */
+      const r = await fetch('data/logs.csv', { cache: 'no-store' });
+      if (r.ok) { const t = await r.text(); if (t.length > 50 && t.length !== S.meta.len) await ingest(t, 'data/logs.csv'); }
+    } catch (_) { }
+    /* actualisation automatique depuis le lien Google Sheets publié (au démarrage, puis toutes les 10 min) */
+    const refresh = async () => { const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)'); } catch (_) { } };
+    refresh(); setInterval(refresh, 10 * 60 * 1000);
+  })();
+  window.__app = { get S() { return S; }, ingest, demoCSV };
+})();

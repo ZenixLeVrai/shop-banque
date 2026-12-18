@@ -1,0 +1,183 @@
+/* Moteur du site : lecture des logs, calcul du stock, statistiques.
+   Aucune dépendance au navigateur : on peut le tester seul avec Node. */
+(function (root) {
+  'use strict';
+  const DUB = 54;            // 1 double coffre = 54 stacks
+  const DAY = 86400000;
+
+  /* ---------- Taille des piles (devinée à partir du nom, modifiable bloc par bloc) ---------- */
+  const ONE = /(pickaxe|sword|\baxe\b|shovel|\bhoe\b|helmet|chestplate|leggings|boots|turtle shell|^cake$|^mace$|trident|wolf armor|horse armor|elytra|totem|saddle|\bboat\b|\braft\b|minecart|shulker box|bucket of|potion|\bbed$|^bow$|crossbow|shield|fishing rod|on a stick|flint and steel|shears|spyglass|^brush$|bundle|music disc|banner pattern|enchanted book|written book|writable book|goat horn|stew|soup|water bucket|lava bucket|milk bucket|powder snow bucket)/i;
+  const SIXTEEN = /(^egg$|blue egg|brown egg|ender pearl|snowball|sign$|banner$|armor stand|honey bottle|^bucket$)/i;
+  function autoStack(name) { return ONE.test(name) ? 1 : SIXTEEN.test(name) ? 16 : 64; }
+
+  /* ---------- Lecture du CSV ---------- */
+  function num(s) {
+    if (typeof s === 'number') return isFinite(s) ? s : 0;
+    const t = String(s == null ? '' : s).replace(/[\s\u00a0\u202f]/g, '').replace(',', '.');
+    const n = Number(t);
+    return isFinite(n) ? n : 0;
+  }
+  function parseDate(s) {
+    s = String(s || '').trim();
+    let m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
+    m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T,]+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    const t = Date.parse(s);
+    return isNaN(t) ? 0 : t;
+  }
+  function parseCSV(text) {
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    const nl = text.indexOf('\n');
+    const head = text.slice(0, nl < 0 ? text.length : nl);
+    const c = head.split(',').length, s = head.split(';').length, t = head.split('\t').length;
+    const delim = s > c && s >= t ? ';' : t > c ? '\t' : ',';
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0, n = text.length; i < n; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+        else cur += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cur); cur = ''; }
+      else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+      else if (ch !== '\r') cur += ch;
+    }
+    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+    return rows;
+  }
+  /* Une ligne de log devient : {id, t (ms), ty 'A'|'V', b (bloc), q (quantité), p (joueur), pu, g (or)} */
+  function parseLogs(text) {
+    const rows = parseCSV(text);
+    if (rows.length < 2) return { logs: [], skipped: 0, error: 'Le fichier est vide.' };
+    const h = rows[0].map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+    const ix = k => h.indexOf(k);
+    const iId = ix('id'), iD = ix('date'), iT = ix('type'), iB = ix('bloc'), iQ = ix('quantite'),
+      iP = ix('joueur'), iPu = ix('prix_unitaire'), iTo = ix('total');
+    if (iD < 0 || iT < 0 || iB < 0 || iQ < 0)
+      return { logs: [], skipped: 0, error: 'Colonnes introuvables. Il faut : id, date, type, bloc, quantite, joueur, prix_unitaire, total (l\'onglet « Logs » du Google Sheet).' };
+    const seen = new Set(), logs = []; let skipped = 0;
+    for (let r = 1; r < rows.length; r++) {
+      const c = rows[r];
+      if (c.length < 4) continue;
+      const t0 = (c[iT] || '').trim().toLowerCase();
+      const ty = t0.startsWith('a') ? 'A' : t0.startsWith('v') ? 'V' : null;
+      const t = parseDate(c[iD]), b = (c[iB] || '').trim(), q = num(c[iQ]);
+      if (!ty || !t || !b || !(q > 0)) { skipped++; continue; }
+      const id = iId >= 0 ? String(c[iId] || '').trim() : '';
+      if (id) { if (seen.has(id)) { skipped++; continue; } seen.add(id); }
+      const pu = iPu >= 0 ? num(c[iPu]) : 0, to = iTo >= 0 ? num(c[iTo]) : 0;
+      logs.push({ id, t, ty, b, q, p: iP >= 0 ? (c[iP] || '').trim() : '', pu, g: pu > 0 ? q * pu : to });
+    }
+    logs.sort((a, b) => a.t - b.t);
+    return { logs, skipped };
+  }
+  function groupByBlock(logs) {
+    const m = new Map();
+    for (const l of logs) { let a = m.get(l.b); if (!a) m.set(l.b, a = []); a.push(l); }
+    return m;
+  }
+
+  /* ---------- Stock d'un bloc ---------- */
+  function stackSizeOf(name, cfg) { return Math.max(1, Number(cfg && cfg.stack) || autoStack(name)); }
+
+  function autoThreshold(blockLogs, stack, S, lastT) {
+    const from = lastT - 30 * DAY; let q = 0;
+    for (const l of blockLogs) if (l.ty === 'V' && l.t > from) q += l.q;
+    let v = q / 30 / stack * (S.coverDays || 5);
+    v = v < 10 ? Math.round(v) : Math.round(v / 5) * 5;
+    return Math.max(2, Math.min(60, v));
+  }
+  function has(v) { return v !== undefined && v !== null && v !== '' && isFinite(Number(v)); }
+
+  /* stock = comptage + achats des joueurs + réappros − ventes (tout ce qui est arrivé APRÈS la date du comptage) */
+  function computeBlock(name, cfg, blockLogs, refills, S, lastT) {
+    cfg = cfg || {}; blockLogs = blockLogs || []; refills = refills || [];
+    const stack = stackSizeOf(name, cfg);
+    const maxUnits = S.maxStacks * stack;
+    const hasCount = has(cfg.count);
+    const countT = Number(cfg.countT) || 0;
+    const manual = has(cfg.threshold);
+    const thrStacks = manual ? Number(cfg.threshold) : autoThreshold(blockLogs, stack, S, lastT);
+    const thrUnits = thrStacks * stack;
+    let buys = 0, sales = 0, ref = 0, sales30 = 0;
+    for (const l of blockLogs) if (l.ty === 'V' && l.t > lastT - 30 * DAY) sales30 += l.q;
+    if (hasCount && countT) {
+      for (const l of blockLogs) { if (l.t <= countT) continue; if (l.ty === 'A') buys += l.q; else sales += l.q; }
+      for (const r of refills) if (r.t > countT) ref += r.q;
+    }
+    const r = { name, stack, maxUnits, thrStacks, thrUnits, thrAuto: !manual, hasCount, countT, buys, sales, ref,
+      sales30, perDay: sales30 / 30, stock: null, stacks: null, dubs: null, fill: null, daysLeft: null,
+      status: 'todo', toOrderUnits: 0, toOrderStacks: 0, toOrderDubs: 0 };
+    if (!hasCount) return r;
+    if (!countT) { r.status = 'nodate'; return r; }
+    r.stock = Number(cfg.count) + buys + ref - sales;
+    r.stacks = r.stock / stack; r.dubs = r.stacks / DUB; r.fill = r.stock / maxUnits;
+    if (r.perDay > 0 && r.stock > 0) r.daysLeft = r.stock / r.perDay;
+    if (r.stock < 0 || r.stock > maxUnits) r.status = 'recount';
+    else if (r.stock <= thrUnits) r.status = 'order';
+    else if (r.stock <= thrUnits * 1.3) r.status = 'watch';
+    else r.status = 'ok';
+    if (r.status === 'order' || r.status === 'watch') {
+      r.toOrderUnits = Math.max(0, Math.round(maxUnits - r.stock));
+      r.toOrderStacks = Math.ceil(r.toOrderUnits / stack);
+      r.toOrderDubs = r.toOrderStacks / DUB;
+    }
+    return r;
+  }
+
+  /* ---------- Statistiques ---------- */
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function dayKey(t) { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
+
+  function analyze(logs) {
+    const A = { n: logs.length, sales: 0, buys: 0, nSales: 0, nBuys: 0, days: new Map(),
+      hours: Array.from({ length: 24 }, () => ({ a: 0, v: 0, n: 0 })),
+      wd: Array.from({ length: 7 }, () => ({ a: 0, v: 0, n: 0 })),
+      heat: Array.from({ length: 7 }, () => new Array(24).fill(0)),
+      blocks: new Map(), players: new Map(), first: 0, last: 0 };
+    for (const l of logs) {
+      const d = new Date(l.t), k = dayKey(l.t), h = d.getHours(), w = (d.getDay() + 6) % 7;
+      const isV = l.ty === 'V';
+      if (isV) { A.sales += l.g; A.nSales++; } else { A.buys += l.g; A.nBuys++; }
+      let D = A.days.get(k); if (!D) A.days.set(k, D = { k, t: l.t, a: 0, v: 0, n: 0, na: 0, nv: 0, who: new Set() });
+      D.n++; D.who.add(l.p); if (isV) { D.v += l.g; D.nv++; } else { D.a += l.g; D.na++; }
+      const H = A.hours[h], W = A.wd[w];
+      H.n++; W.n++; if (isV) { H.v += l.g; W.v += l.g; } else { H.a += l.g; W.a += l.g; }
+      A.heat[w][h]++;
+      let B = A.blocks.get(l.b); if (!B) A.blocks.set(l.b, B = { name: l.b, n: 0, a: 0, v: 0, qa: 0, qv: 0 });
+      B.n++; if (isV) { B.v += l.g; B.qv += l.q; } else { B.a += l.g; B.qa += l.q; }
+      if (l.p) {
+        let P = A.players.get(l.p); if (!P) A.players.set(l.p, P = { name: l.p, n: 0, a: 0, v: 0, first: l.t, last: l.t });
+        P.n++; if (isV) P.v += l.g; else P.a += l.g; if (l.t < P.first) P.first = l.t; if (l.t > P.last) P.last = l.t;
+      }
+      if (!A.first || l.t < A.first) A.first = l.t;
+      if (l.t > A.last) A.last = l.t;
+    }
+    A.dayList = Array.from(A.days.values()).sort((a, b) => a.t - b.t);
+    return A;
+  }
+  /* Regroupe la liste des jours par semaine (lundi) ou par mois */
+  function bucketDays(dayList, mode) {
+    const m = new Map();
+    for (const D of dayList) {
+      let key, label;
+      if (mode === 'month') { const d = new Date(D.t); key = d.getFullYear() + '-' + pad(d.getMonth() + 1); label = key; }
+      else { const w = weekStart(D.t); key = dayKey(w.getTime()); label = pad(w.getDate()) + '/' + pad(w.getMonth() + 1); }
+      let B = m.get(key); if (!B) m.set(key, B = { key, label, a: 0, v: 0, n: 0 });
+      B.a += D.a; B.v += D.v; B.n += D.n;
+    }
+    return Array.from(m.values()).sort((a, b) => a.key < b.key ? -1 : 1);
+  }
+  /* Première apparition de chaque joueur dans tout l'historique */
+  function firstSeen(logs) {
+    const m = new Map();
+    for (const l of logs) if (l.p && !m.has(l.p)) m.set(l.p, l.t);
+    return m;
+  }
+
+  root.Core = { DUB, DAY, autoStack, num, parseDate, parseCSV, parseLogs, groupByBlock, stackSizeOf,
+    autoThreshold, computeBlock, analyze, bucketDays, dayKey, weekStart, firstSeen };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
+})(typeof window !== 'undefined' ? window : globalThis);
