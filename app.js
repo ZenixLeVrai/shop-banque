@@ -270,6 +270,33 @@
   function recvOrder(id) { const o = S.orders.find(x => x.id === id); if (!o || o.rt) return; emit('order_recv', { id, rt: Date.now(), rid: newId() }); commit('✅ Reçue : le stock est mis à jour'); }
   function undoOrder(id) { if (!S.orders.some(x => x.id === id)) return; emit('order_undo', { id }); commit('↩ Commande remise en attente'); }
 
+  /* --- Historique du stock (reconstitué depuis le dernier comptage) --- */
+  function dayKeys(from, to) { const out = [], d = new Date(from), e = new Date(to); d.setHours(0, 0, 0, 0); e.setHours(0, 0, 0, 0); for (; d <= e; d.setDate(d.getDate() + 1)) out.push(C.dayKey(d.getTime())); return out; }
+  function stockSeries(r, days) {
+    if (!r.hasCount || !r.countT) return null;
+    const delta = new Map(), add = (t, v) => { const k = C.dayKey(t); delta.set(k, (delta.get(k) || 0) + v); };
+    (BYB.get(r.name) || []).forEach(l => { if (l.t > r.countT) add(l.t, l.ty === 'A' ? l.q : -l.q); });
+    S.refills.forEach(x => { if (x.bloc === r.name && x.t > r.countT) add(x.t, x.q); });
+    const end = Math.max(Date.now(), r.countT), fk = C.dayKey(end - days * DAY), keys = [], vals = []; let st = Number(S.blocks[r.name].count);
+    for (const k of dayKeys(r.countT, end)) { st += delta.get(k) || 0; if (k >= fk) { keys.push(k); vals.push(st); } }
+    return { keys, vals };
+  }
+  function stockHistory(days) {
+    const m = new Map();
+    for (const r of RES) { const s2 = stockSeries(r, days); if (!s2) continue; s2.keys.forEach((k, i) => { let a = m.get(k); if (!a) m.set(k, a = { n: 0, u: 0, f: 0 }); a.n++; if (s2.vals[i] <= r.thrUnits) a.u++; a.f += Math.min(1, Math.max(0, s2.vals[i] / r.maxUnits)); }); }
+    const keys = Array.from(m.keys()).sort();
+    return { keys, under: keys.map(k => Math.round(m.get(k).u / m.get(k).n * 100)), fill: keys.map(k => Math.round(m.get(k).f / m.get(k).n * 100)) };
+  }
+  function stockSection() {
+    const c = counts(), counted = RES.filter(r => r.stock != null);
+    if (!counted.length) return `<div class="callout mt">📦 <b>État du stock :</b> les statistiques de stock apparaîtront dès que tu auras compté quelques blocs (menu « Faire l'inventaire »).</div>`;
+    const fill = counted.reduce((a, r) => a + Math.min(1, Math.max(0, r.fill)), 0) / counted.length, tot = counted.reduce((a, r) => a + Math.max(0, r.stacks), 0), out = counted.filter(r => r.stock <= 0).length;
+    return `<h2 style="margin:26px 0 12px;font-size:19px">📦 État du stock (aujourd'hui)</h2>
+    <div class="grid g5">${kpi('green', 'Blocs comptés', fmt(counted.length), `sur ${fmt(RES.length)} blocs`)}${kpi('', 'Remplissage moyen', Math.round(fill * 100) + ' %', 'des shops comptés')}${kpi('gold', 'Stacks en stock', fmt(tot), `≈ ${nf1.format(tot / 54)} double-coffres`)}${kpi('red', 'Sous le seuil', fmt(c.order), `${fmt(c.watch)} à surveiller`)}${kpi('grey', 'En rupture', fmt(out), 'stock à zéro ou moins')}</div>
+    <div class="grid g2 mt">${cc('s-status', '🥧 Répartition des blocs', 'Par état')}${cc('s-risk', '⏳ Les plus proches de la rupture', 'Jours de stock restants, d\'après les ventes des 30 derniers jours')}${cc('s-hist', '📉 Part des blocs sous le seuil', 'Dans le temps, en % des blocs comptés (se construit au fil des comptages)')}${cc('s-fill', '📊 Remplissage moyen', 'Dans le temps, en % de la capacité')}</div>
+    <h2 style="margin:26px 0 12px;font-size:19px">💰 Ventes et achats</h2>`;
+  }
+
   /* --- Statistiques --- */
   const PER = [[7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [0, 'Tout']];
   const periodLogs = () => UI.period ? LOGS.filter(l => l.t > LAST - UI.period * DAY) : LOGS;
@@ -279,7 +306,7 @@
     const kp = (cl, t, v, s) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`;
     return `<div class="row"><div class="pills">${PER.map(([d, l]) => `<button class="pill ${UI.period === d ? 'on' : ''}" data-act="period" data-d="${d}">${l}</button>`).join('')}</div><span class="sp"></span><span class="muted">Du ${dShort(A.first)} au ${dShort(A.last)}</span></div>
     <div class="grid g5 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
-    <div class="grid g2 mt"><div class="card"><h2>📈 Ventes et achats par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
+    ${stockSection()}<div class="grid g2 mt"><div class="card"><h2>📈 Ventes et achats par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
     <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div>
     <div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
     <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div>
@@ -301,6 +328,15 @@
   P.stats.after = () => {
     if (!LOGS.length) return; const A = C.analyze(periodLogs());
     mk('c-day', 'line', { labels: A.dayList.map(d => d.k.slice(5)), datasets: [{ label: 'Ventes', data: A.dayList.map(d => Math.round(d.v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: A.dayList.map(d => Math.round(d.a)), borderColor: O, tension: .3, pointRadius: 0 }] }, { unit: ' g' });
+    { const c = counts(), cnt = RES.filter(r => r.stock != null);
+      if (cnt.length) {
+        mk('s-status', 'doughnut', { labels: ['À commander', 'À surveiller', 'OK', 'À recompter', 'Pas comptés'], datasets: [{ data: [c.order, c.watch, c.ok, c.recount + c.nodate, c.todo], backgroundColor: ['#d64545', O, G, V, '#8b95a8'], borderWidth: 0 }] });
+        const rk = RES.filter(r => r.daysLeft != null).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 12);
+        mk('s-risk', 'bar', { labels: rk.map(r => r.name), datasets: [{ label: 'Jours restants', data: rk.map(r => +r.daysLeft.toFixed(1)), backgroundColor: rk.map(r => r.status === 'order' ? '#d64545' : r.status === 'watch' ? O : G) }] }, { h: true, unit: ' j' });
+        const H = stockHistory(60);
+        mk('s-hist', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Blocs sous le seuil', data: H.under, borderColor: '#d64545', backgroundColor: '#d6454533', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
+        mk('s-fill', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Remplissage moyen', data: H.fill, borderColor: B, backgroundColor: B + '33', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
+      } }
     const W = C.bucketDays(A.dayList, UI.bucket);
     mk('c-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Ventes', data: W.map(w => Math.round(w.v)), backgroundColor: G }, { label: 'Achats', data: W.map(w => Math.round(w.a)), backgroundColor: O }] }, { unit: ' g' });
     mk('c-hour', 'bar', { labels: A.hours.map((_, i) => i + 'h'), datasets: [{ label: 'Transactions', data: A.hours.map(h => h.n), backgroundColor: B }] });
@@ -363,7 +399,7 @@
     <div class="grid g5 mt">${kpi(r.status === 'order' ? 'red' : r.status === 'watch' ? 'orange' : 'green', 'Stock actuel', r.stock == null ? '—' : fmt(r.stock), r.stock == null ? 'pas encore compté' : nf1.format(r.stacks) + ' stacks · ' + Math.round(r.fill * 100) + ' % plein')}${kpi('orange', 'Jours restants', r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft), `≈ ${nf1.format(r.perDay)} vendus / jour`)}${kpi('violet', 'En commande', fmt(r.pending), r.pending ? nf1.format(r.pending / r.stack) + ' stacks en attente' : 'rien en attente')}${kpi('green', 'Chiffre d\'affaires', gold(sg), `${fmt(sq)} unités vendues` + (blocks.length ? ` · n°${rankOf(blocks, 'v', name)} sur ${blocks.length}` : ''))}${kpi('', 'Dépensé en achats', gold(bg), `${fmt(bq)} unités rachetées aux joueurs`)}
     ${kpi('gold', 'Prix de vente actuel', lastV ? nf2.format(lastV.pu) + ' g' : '—', pS ? `moyenne : ${nf2.format(pS)} g / unité` : '')}${kpi('', 'Prix d\'achat moyen', pB ? nf2.format(pB) + ' g' : '—', pS && pB ? `marge : ${nf2.format(pS - pB)} g / unité` : 'pas de rachat')}${kpi('grey', 'Ventes sur 30 jours', fmt(r.sales30), 'unités')}${kpi('violet', 'Clients différents', fmt(cl.size), 'ont acheté ce bloc')}${kpi('grey', 'Transactions', fmt(A.n), `${fmt(A.nSales)} ventes · ${fmt(A.nBuys)} achats`)}</div>
     ${ls.length ? `<div class="row mt"><span class="sp"></span>${bucketPills()}</div>
-    <div class="grid g2 mt">${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
+    <div class="grid g2 mt">${r.hasCount && r.countT ? cc('p-stock', '📉 Stock dans le temps', 'Depuis le dernier comptage, avec le seuil en pointillés') : ''}${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
     ${sel.size ? `<div class="grid g2 mt">${cc('p-sel', '📥 Qui rapporte ce bloc au shop ?', 'Or payé aux joueurs qui te le vendent', 'tall')}<div class="card"><h2>🕑 Les 5 plus gros acheteurs</h2>${Array.from(cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v]) => `<div class="urgent"><div class="sp"><span class="name" data-player="${e(n)}">${e(n)}</span></div><b>${gold(v)}</b></div>`).join('')}</div></div>` : ''}
     <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Quand ce bloc se vend le plus.</p>${heat(A)}</div>` : '<div class="callout mt">Ce bloc n\'a encore aucune transaction.</div>'}
     <div class="grid g2 mt"><div class="card"><h2>🚚 Commandes et réapprovisionnements</h2>${ords.length || refs.length ? `<table class="tbl"><tbody>${ords.map(o => `<tr><td>${dFmt(o.rt || o.t)}</td><td>${o.rt ? '<span class="tag ok">Commande reçue</span>' : '<span class="tag recount">Commande en attente</span>'}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td></tr>`).join('')}${refs.filter(x => !x.orderId).map(x => `<tr><td>${dFmt(x.t)}</td><td><span class="tag auto">Réappro</span></td><td class="num">${fmt(x.q)}</td><td>${e(x.note)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Rien pour ce bloc.</div>'}</div>
@@ -396,6 +432,7 @@
       const all = Array.from(A.blocks.values()).filter(b => b.v > 0).sort((a, b) => b.v - a.v), top = all.slice(0, 6), rest = all.slice(6).reduce((s, b) => s + b.v, 0);
       mk('p-share', 'doughnut', { labels: top.map(b => b.name).concat(rest ? ['Autres'] : []), datasets: [{ data: top.map(b => Math.round(b.v)).concat(rest ? [Math.round(rest)] : []), backgroundColor: PAL, borderWidth: 0 }] }, { unit: ' g' });
     } else {
+      { const r = resOf(PF.name), sr = r && stockSeries(r, 90); if (sr) mk('p-stock', 'line', { labels: sr.keys.map(k => k.slice(5)), datasets: [{ label: 'Stock', data: sr.vals, borderColor: B, backgroundColor: B + '33', fill: true, tension: .2, pointRadius: 1 }, { label: 'Seuil', data: sr.keys.map(() => r.thrUnits), borderColor: '#d64545', borderDash: [6, 4], pointRadius: 0, fill: false }] }, { unit: ' unités' }); }
       const W = bucketLogs(ls, UI.bucket), d = new Map();
       for (const l of ls) { const k = C.dayKey(l.t); let x = d.get(k); if (!x) d.set(k, x = { sg: 0, sq: 0, bg: 0, bq: 0 }); if (l.ty === 'V') { x.sg += l.g; x.sq += l.q; } else { x.bg += l.g; x.bq += l.q; } }
       const days = Array.from(d.keys()).sort();
