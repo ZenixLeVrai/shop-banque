@@ -30,6 +30,59 @@
     async set(k, v) { try { const db = await this.open(); return await new Promise(ok => { const t = db.transaction('kv', 'readwrite'); k === null ? t.objectStore('kv').clear() : t.objectStore('kv').put(v, k); t.oncomplete = () => ok(true); t.onerror = () => ok(false); }); } catch (_) { return false; } }
   };
 
+
+  /* ---------- Partage en équipe : journal d'événements (local + script Google) ---------- */
+  const SYNC_URL = '';   /* adresse du script Google (déploiement « application web »), à renseigner */
+  const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (_) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { } };
+  let EV = lsGet('shopsite_events', []), OUT = new Set(lsGet('shopsite_outbox', []));
+  let SY = Object.assign({ url: SYNC_URL, code: '', who: '' }, lsGet('shopsite_sync', {}));
+  let syncState = { ok: null, msg: '' }, asked = false, pulling = false;
+  const syncOn = () => !!(SY.url && SY.code);
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  function persistEv() { lsSet('shopsite_events', EV); lsSet('shopsite_outbox', Array.from(OUT)); }
+  function rebuild() { const R = C.reduceEvents(EV); S.blocks = R.blocks; S.extra = R.extra; S.refills = R.refills; S.orders = R.orders; S.settings = Object.assign({}, DEF().settings, { csvUrl: S.settings.csvUrl }, R.settings); }
+  function emit(type, d) {
+    if (syncOn() && !SY.who && !asked) { asked = true; const w = (typeof prompt === 'function' && prompt('Ton pseudo ? (pour que les autres voient qui a fait quoi)')) || ''; SY.who = w.trim(); lsSet('shopsite_sync', SY); }
+    const ev = { id: newId(), ts: Date.now(), who: SY.who || '', type, d }; EV.push(ev); OUT.add(ev.id); return ev;
+  }
+  function commit(msg) { persistEv(); rebuild(); save(); recompute(); if (dlg.open) closeModal(); render(); if (msg) toast(msg); pull(); }
+  function legacyToEvents(L) {
+    const out = [], mk = (type, d, ts) => out.push({ id: newId(), ts: ts || Date.now(), who: '', type, d });
+    Object.keys(L.blocks || {}).forEach(n => mk('block', Object.assign({ n }, L.blocks[n])));
+    (L.extra || []).forEach(n => mk('extra', { n }));
+    (L.refills || []).filter(r => !r.orderId).forEach(r => mk('refill', { id: newId(), bloc: r.bloc, q: r.q, note: r.note, t: r.t }, r.t));
+    (L.orders || []).forEach(o => { const id = newId(); mk('order', { id, bloc: o.bloc, q: o.q, fo: o.fo, note: o.note, t: o.t }, o.t); if (o.rt) mk('order_recv', { id, rt: o.rt, rid: newId() }, o.rt); });
+    const st = L.settings || {}; if (st.maxStacks && st.maxStacks !== 108 || st.coverDays && st.coverDays !== 5) mk('settings', { maxStacks: st.maxStacks, coverDays: st.coverDays });
+    return out;
+  }
+  if (!EV.length && !lsGet('shopsite_migrated', false)) { legacyToEvents(S).forEach(ev => { EV.push(ev); OUT.add(ev.id); }); lsSet('shopsite_migrated', true); persistEv(); }
+  rebuild();
+  async function flush() {
+    if (!syncOn() || !OUT.size) return true;
+    const ids = new Set(OUT), evs = EV.filter(x => ids.has(x.id));
+    try {
+      const r = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: SY.code, events: evs }) });
+      const j = await r.json(); if (j.error) throw new Error(j.error === 'code' ? 'Code incorrect' : j.error);
+      evs.forEach(x => OUT.delete(x.id)); persistEv(); return true;
+    } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; return false; }
+  }
+  async function pull() {
+    if (!syncOn() || pulling) return; pulling = true;
+    try {
+      if (!(await flush())) return;
+      const r = await fetch(SY.url + (SY.url.includes('?') ? '&' : '?') + 'code=' + encodeURIComponent(SY.code), { cache: 'no-store' });
+      const j = await r.json(); if (j.error) throw new Error(j.error === 'code' ? 'Code incorrect' : j.error);
+      const have = new Set(EV.map(x => x.id)); let add = 0;
+      for (const x of j.events || []) if (!have.has(x.id)) { EV.push(x); have.add(x.id); add++; }
+      syncState = { ok: true, msg: '' };
+      if (add) { persistEv(); rebuild(); save(); recompute(); softRender(); }
+    } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; }
+    finally { pulling = false; }
+  }
+  const busy = () => cur === 'inventaire' || dlg.open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+  function softRender() { if (busy()) { const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
+
   /* ---------- Données calculées ---------- */
   let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map();
   function recompute() {
@@ -45,15 +98,15 @@
   const LBL = { order: 'À commander', watch: 'À surveiller', ok: 'OK', recount: 'À recompter', nodate: 'Date manquante', todo: 'Pas encore compté' };
   const tag = s => `<span class="tag ${s}">${LBL[s]}</span>`;
 
-  async function ingest(text, source) {
+  async function ingest(text, source, auto) {
     const r = C.parseLogs(text);
-    if (r.error) { toast('❌ ' + r.error); return false; }
+    if (r.error) { if (!auto) toast('❌ ' + r.error); return false; }
     if (!r.logs.length) { toast('❌ Aucune ligne valide trouvée dans ce fichier.'); return false; }
     LOGS = r.logs;
     S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped };
     save(); const ok = await IDB.set('logs', LOGS);
-    recompute(); render();
-    toast(`✅ ${fmt(LOGS.length)} transactions chargées` + (ok ? '' : ' (non gardées en mémoire du navigateur)'));
+    recompute(); auto ? softRender() : render();
+    if (!auto) toast(`✅ ${fmt(LOGS.length)} transactions chargées` + (ok ? '' : ' (non gardées en mémoire du navigateur)'));
     return true;
   }
 
@@ -110,9 +163,16 @@
       ${urgent.length ? urgent.map(r => `<div class="urgent"><div class="sp"><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">${fmt(r.stock)} en stock · seuil ${fmt(r.thrUnits)}</span></div><div class="bar order"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div><b>+${fmt(r.toOrderStacks)} stacks</b></div>`).join('') + `<div class="mt"><a class="btn primary" href="#/commande">Voir toute la liste</a></div>` : `<div class="empty">${counted ? '🎉 Rien d\'urgent pour le moment.' : 'Compte tes blocs pour voir les urgences ici.'}</div>`}</div>
     <div class="card"><h2>💰 Derniers jours</h2><p class="hint">Dernière transaction : ${dFmt(LAST)} (il y a ${ago(LAST)})</p>
       <div class="grid g2"><div><span class="muted">Ventes ce jour-là</span><br><b style="font-size:22px">${gold(day.v)}</b></div><div><span class="muted">Achats ce jour-là</span><br><b style="font-size:22px">${gold(day.a)}</b></div></div>
-      <div class="chart short mt"><canvas id="c-home"></canvas></div></div></div>`;
+      <div class="chart short mt"><canvas id="c-home"></canvas></div></div></div>${feed()}`;
   };
   P.accueil.after = () => { if (!ALL) return; const L = ALL.dayList.slice(-30); mk('c-home', 'bar', { labels: L.map(d => d.k.slice(5)), datasets: [{ label: 'Ventes', data: L.map(d => Math.round(d.v)), backgroundColor: G }, { label: 'Achats', data: L.map(d => Math.round(d.a)), backgroundColor: O }] }, { unit: ' g' }); };
+
+  function feed() {
+    const L = EV.filter(x => ['block', 'refill', 'order', 'order_recv', 'order_undo', 'order_del', 'refill_del', 'extra'].includes(x.type)).sort((a, b) => b.ts - a.ts).slice(0, 10);
+    const txt = x => { const d = x.d || {}, o = S.orders.find(y => y.id === d.id);
+      switch (x.type) { case 'block': return 'count' in d && d.count !== null ? `a compté <b>${e(d.n)}</b> : ${fmt(d.count)}` : `a modifié <b>${e(d.n)}</b>`; case 'refill': return `a réapprovisionné <b>${e(d.bloc)}</b> (+${fmt(d.q)})`; case 'order': return `a commandé <b>${e(d.bloc)}</b> (${fmt(d.q)})`; case 'order_recv': return `a reçu la commande de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_undo': return `a annulé la réception de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_del': return 'a supprimé une commande'; case 'refill_del': return 'a supprimé un réapprovisionnement'; case 'extra': return `a ajouté le bloc <b>${e(d.n)}</b>`; } return ''; };
+    return `<div class="card mt"><h2>👥 Activité de l'équipe</h2><p class="hint">${syncOn() ? 'Les actions de tous ceux qui utilisent le site.' : 'Active le partage dans Réglages pour voir aussi les actions des autres.'}</p>${L.length ? L.map(x => `<div class="urgent"><div class="sp"><b>${e(x.who || 'Quelqu\'un')}</b> ${txt(x)}</div><span class="muted">${dFmt(x.ts)}</span></div>`).join('') : '<div class="empty">Rien pour le moment.</div>'}</div>`;
+  }
 
   const FILTERS = [['all', 'Tous'], ['order', 'À commander'], ['watch', 'À surveiller'], ['ok', 'OK'], ['recount', 'À recompter'], ['todo', 'Pas comptés']];
   const RANK = { order: 0, recount: 1, watch: 2, nodate: 3, ok: 4, todo: 5 };
@@ -164,11 +224,15 @@
   function saveCount() {
     const T = new Date(val('ct')).getTime(); if (!T) return toast('❌ Choisis une date de comptage.');
     let n = 0;
-    $$('#inv-body tr').forEach(tr => { const name = tr.dataset.n, u = $('[data-u]', tr).value, t = $('[data-t]', tr).value, l = $('[data-l]', tr).value; const b = S.blocks[name] = S.blocks[name] || {}; if (l !== '') b.lot = Number(l);
-      if (u !== '') { b.count = Number(u); b.countT = T; n++; } if (t !== '') b.threshold = Number(t); });
-    save(); recompute(); toast(`✅ ${n} bloc(s) enregistré(s)`); render();
+    $$('#inv-body tr').forEach(tr => {
+      const name = tr.dataset.n, u = $('[data-u]', tr).value, t = $('[data-t]', tr).value, l = $('[data-l]', tr).value, d = { n: name }; let ch = false;
+      if (l !== '' && Number(l) !== (S.blocks[name] || {}).lot) { d.lot = Number(l); ch = true; }
+      if (u !== '') { d.count = Number(u); d.countT = T; n++; ch = true; }
+      if (t !== '') { d.threshold = Number(t); ch = true; }
+      if (ch) emit('block', d);
+    });
+    commit(`✅ ${n} bloc(s) enregistré(s)`);
   }
-
   P.commande = () => {
     if (!RES.length) return hero();
     const L = RES.filter(r => r.status === 'order' || r.status === 'watch').sort((a, b) => RANK[a.status] - RANK[b.status] || a.fill - b.fill);
@@ -181,35 +245,24 @@
     <div class="card mt"><h2>📦 Commandes aux fournisseurs</h2><p class="hint">Note ce que tu as commandé. Le stock n'augmente qu'une fois la commande marquée « Reçue ».</p>
     <div class="row"><input id="ob" list="dl-b" placeholder="Bloc" class="search"><input id="oq" type="number" min="1" class="num-in" placeholder="Quantité"><select id="ou"><option value="s">stacks</option><option value="u">unités</option></select><input id="of" placeholder="Fournisseur (facultatif)"><input id="on" placeholder="Note (facultatif)"><button class="btn primary" data-act="add-order">Ajouter la commande</button></div>
     <h3 style="margin:18px 0 8px;font-size:15px">⏳ En attente de réception</h3>
-    ${pend.length ? `<table class="tbl"><thead><tr><th>Passée le</th><th>Bloc</th><th class="num">Stacks</th><th class="num">Unités</th><th>Fournisseur</th><th>Note</th><th></th></tr></thead><tbody>${pend.map(o => `<tr><td>${dFmt(o.t)}</td><td><span class="name" data-block="${e(o.bloc)}">${e(o.bloc)}</span></td><td class="num">${st(o)}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td><td>${e(o.note)}</td><td class="right"><button class="btn sm primary" data-act="order-recv" data-id="${o.id}">✔ Reçue</button> <button class="btn sm danger" data-act="order-del" data-id="${o.id}" title="Supprimer">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucune commande en attente.</div>'}
-    ${done.length ? `<h3 style="margin:18px 0 8px;font-size:15px">✅ Déjà reçues</h3><table class="tbl"><thead><tr><th>Reçue le</th><th>Bloc</th><th class="num">Unités</th><th>Fournisseur</th><th></th></tr></thead><tbody>${done.map(o => `<tr><td>${dFmt(o.rt)}</td><td>${e(o.bloc)}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td><td class="right"><button class="btn sm" data-act="order-undo" data-id="${o.id}" title="Remet la commande en attente et retire le stock ajouté">↩ Annuler la réception</button></td></tr>`).join('')}</tbody></table>` : ''}</div>
+    ${pend.length ? `<table class="tbl"><thead><tr><th>Passée le</th><th>Bloc</th><th class="num">Stacks</th><th class="num">Unités</th><th>Fournisseur</th><th>Note</th><th></th></tr></thead><tbody>${pend.map(o => `<tr><td>${dFmt(o.t)}${o.who ? '<span class="sub">par ' + e(o.who) + '</span>' : ''}</td><td><span class="name" data-block="${e(o.bloc)}">${e(o.bloc)}</span></td><td class="num">${st(o)}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td><td>${e(o.note)}</td><td class="right"><button class="btn sm primary" data-act="order-recv" data-id="${o.id}">✔ Reçue</button> <button class="btn sm danger" data-act="order-del" data-id="${o.id}" title="Supprimer">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucune commande en attente.</div>'}
+    ${done.length ? `<h3 style="margin:18px 0 8px;font-size:15px">✅ Déjà reçues</h3><table class="tbl"><thead><tr><th>Reçue le</th><th>Bloc</th><th class="num">Unités</th><th>Fournisseur</th><th></th></tr></thead><tbody>${done.map(o => `<tr><td>${dFmt(o.rt)}${o.rwho ? '<span class="sub">par ' + e(o.rwho) + '</span>' : ''}</td><td>${e(o.bloc)}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td><td class="right"><button class="btn sm" data-act="order-undo" data-id="${o.id}" title="Remet la commande en attente et retire le stock ajouté">↩ Annuler la réception</button></td></tr>`).join('')}</tbody></table>` : ''}</div>
     <div class="card mt"><h2>📒 Journal des réapprovisionnements</h2><p class="hint">Quand tu remets des blocs dans un shop (sans commande), note-le ici pour que le stock soit mis à jour. Les commandes reçues apparaissent aussi ici.</p>
     <div class="row"><input id="rf-b" list="dl-b" placeholder="Bloc" class="search"><datalist id="dl-b">${RES.map(r => `<option value="${e(r.name)}">`).join('')}</datalist><input id="rf-q" type="number" min="1" class="num-in" placeholder="Quantité"><select id="rf-u"><option value="s">stacks</option><option value="u">unités</option></select><input id="rf-n" placeholder="Note (facultatif)"><button class="btn primary" data-act="add-refill">Ajouter</button></div>
-    <div class="mt">${S.refills.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Bloc</th><th class="num">Unités</th><th>Note</th><th></th></tr></thead><tbody>${S.refills.slice().sort((a, b) => b.t - a.t).slice(0, 100).map(r => `<tr><td>${dFmt(r.t)}</td><td>${e(r.bloc)}</td><td class="num">${fmt(r.q)}</td><td>${e(r.note)}</td><td><button class="btn sm danger" data-act="del-refill" data-id="${r.id}">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun réapprovisionnement noté.</div>'}</div></div>`;
+    <div class="mt">${S.refills.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Bloc</th><th class="num">Unités</th><th>Note</th><th></th></tr></thead><tbody>${S.refills.slice().sort((a, b) => b.t - a.t).slice(0, 100).map(r => `<tr><td>${dFmt(r.t)}${r.who ? '<span class="sub">par ' + e(r.who) + '</span>' : ''}</td><td>${e(r.bloc)}</td><td class="num">${fmt(r.q)}</td><td>${e(r.note)}</td><td><button class="btn sm danger" data-act="del-refill" data-id="${r.id}">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aucun réapprovisionnement noté.</div>'}</div></div>`;
   };
   function addRefill(name, q, note) {
     const r = resOf(name); if (!r) return toast('❌ Bloc inconnu : ajoute-le d\'abord dans Réglages.');
     if (!(q > 0)) return toast('❌ Quantité invalide.');
-    S.refills.push({ id: Date.now() + Math.random(), t: Date.now(), bloc: name, q: Math.round(q), note: note || '' });
-    save(); recompute(); render(); toast('✅ Réapprovisionnement noté');
+    emit('refill', { id: newId(), bloc: name, q: Math.round(q), note: note || '', t: Date.now() }); commit('✅ Réapprovisionnement noté');
   }
-
-
   function addOrder(name, q, fo, note) {
     if (!resOf(name)) return toast('❌ Bloc inconnu : ajoute-le d\'abord dans Réglages.');
     if (!(q > 0)) return toast('❌ Quantité invalide.');
-    S.orders.push({ id: Date.now() + Math.random(), t: Date.now(), bloc: name, q: Math.round(q), fo: fo || '', note: note || '', rt: 0 });
-    save(); recompute(); render(); toast('✅ Commande notée (en attente)');
+    emit('order', { id: newId(), bloc: name, q: Math.round(q), fo: fo || '', note: note || '', t: Date.now() }); commit('✅ Commande notée (en attente)');
   }
-  function recvOrder(id) {
-    const o = S.orders.find(x => String(x.id) === id); if (!o || o.rt) return;
-    o.rt = Date.now(); S.refills.push({ id: Date.now() + Math.random(), t: o.rt, bloc: o.bloc, q: o.q, note: 'Commande reçue' + (o.fo ? ' (' + o.fo + ')' : ''), orderId: o.id });
-    save(); recompute(); render(); toast('✅ Reçue : le stock est mis à jour');
-  }
-  function undoOrder(id) {
-    const o = S.orders.find(x => String(x.id) === id); if (!o) return;
-    o.rt = 0; S.refills = S.refills.filter(r => r.orderId !== o.id); save(); recompute(); render(); toast('↩ Commande remise en attente');
-  }
+  function recvOrder(id) { const o = S.orders.find(x => x.id === id); if (!o || o.rt) return; emit('order_recv', { id, rt: Date.now(), rid: newId() }); commit('✅ Reçue : le stock est mis à jour'); }
+  function undoOrder(id) { if (!S.orders.some(x => x.id === id)) return; emit('order_undo', { id }); commit('↩ Commande remise en attente'); }
 
   /* --- Statistiques --- */
   const PER = [[7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [0, 'Tout']];
@@ -378,6 +431,11 @@
     <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-settings">Enregistrer</button></div>
     <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
+    <div class="card"><h2>👥 Partage en équipe</h2><p class="hint">${syncOn() ? (syncState.ok === false ? '⚠️ Problème : ' + e(syncState.msg) : syncState.ok ? '✅ Actif : les comptages, commandes et réapprovisionnements sont partagés.' : 'Connexion…') : 'Pas encore actif : tes comptages restent sur ce navigateur.'}</p>
+    <label class="f">Ton pseudo <small>— pour que les autres voient qui a fait quoi</small></label><input class="field" id="sy-who" value="${e(SY.who)}">
+    <label class="f">Adresse du script Google</label><input class="field" id="sy-url" value="${e(SY.url)}" placeholder="https://script.google.com/macros/s/…/exec">
+    <label class="f">Code de l'équipe</label><input class="field" id="sy-code" type="password" value="${e(SY.code)}">
+    <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-sync">Enregistrer et tester</button></div></div>
     <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">Tes comptages, seuils et réapprovisionnements sont gardés dans ce navigateur. Fais une sauvegarde de temps en temps !</p>
     <div class="row"><button class="btn" data-act="export">⬇️ Télécharger une sauvegarde</button><button class="btn" data-act="import">⬆️ Restaurer une sauvegarde</button></div></div>
     <div class="card"><h2>🗑️ Tout effacer</h2><p class="hint">Supprime les données, les comptages et les réglages de ce navigateur. Impossible d'annuler.</p><button class="btn danger" data-act="reset">Tout effacer</button></div></div>`;
@@ -393,10 +451,11 @@
     <div class="dlg-foot"><button type="button" class="btn" data-act="close">Fermer</button><button type="button" class="btn primary" data-act="save-block" data-n="${e(name)}">Enregistrer</button></div>`);
   }
   function saveBlock(name) {
-    const b = S.blocks[name] = S.blocks[name] || {}, set = (k, v) => { if (v === '') delete b[k]; else b[k] = Number(v); };
-    set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); const T = new Date(val('m-t')).getTime(); if (val('m-c') !== '') b.countT = T;
-    save(); recompute(); closeModal(); render(); toast('✅ Enregistré');
+    const d = { n: name }, set = (k, v) => { d[k] = v === '' ? null : Number(v); };
+    set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); if (val('m-c') !== '') d.countT = new Date(val('m-t')).getTime();
+    emit('block', d); commit('✅ Enregistré');
   }
+
   /* ---------- Données d'exemple ---------- */
   function demoCSV() {
     const names = ['Oak Log', 'Spruce Log', 'Birch Log', 'Glass', 'Stone', 'Cobblestone', 'White Concrete', 'Block of Iron', 'Block of Gold', 'Steak', 'Bread', 'Sand', 'Bamboo Block', 'Bricks', 'Stone Bricks', 'Oak Planks', 'Dirt', 'Gravel', 'Sea Lantern', 'Netherite Pickaxe', 'Diamond Sword', 'Ender Pearl', 'Hay Bale', 'Terracotta', 'Quartz Block'];
@@ -418,6 +477,7 @@
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === pg));
     const nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order;
     $('#side-foot').innerHTML = LOGS.length ? `${fmt(LOGS.length)} transactions<br>jusqu'au ${dShort(LAST)}` : 'Aucune donnée chargée';
+    if (syncOn()) $('#side-foot').innerHTML += '<br>' + (syncState.ok === false ? '⚠️ Partage : ' + e(syncState.msg) : '👥 Partage actif');
     const stale = LOGS.length && Date.now() - LAST > 2 * DAY;
     $('#banner').innerHTML = stale ? `<div class="callout warn" style="margin-bottom:18px">⏳ Les données s'arrêtent le <b>${dFmt(LAST)}</b>. Va dans <a href="#/reglages"><u>Réglages</u></a> pour les actualiser.</div>` : '';
     $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after();
@@ -434,7 +494,7 @@
     'add-order': () => { const r = resOf(val('ob')), k = val('ou') === 's' ? (r ? r.stack : 64) : 1; addOrder(val('ob'), Number(val('oq')) * k, val('of'), val('on')); },
     'quick-order': el => addOrder(el.dataset.n, +el.dataset.q, '', ''),
     'order-recv': el => recvOrder(el.dataset.id), 'order-undo': el => undoOrder(el.dataset.id),
-    'order-del': el => { if (!confirm('Supprimer cette commande ?')) return; S.orders = S.orders.filter(o => String(o.id) !== el.dataset.id); save(); recompute(); render(); }, pick: () => pickFile((t, n) => ingest(t, 'fichier ' + n)), demo: () => ingest(demoCSV(), 'données d\'exemple'),
+    'order-del': el => { if (!confirm('Supprimer cette commande ?')) return; emit('order_del', { id: el.dataset.id }); commit(); }, pick: () => pickFile((t, n) => ingest(t, 'fichier ' + n)), demo: () => ingest(demoCSV(), 'données d\'exemple'),
     goto: el => { UI.filter = el.dataset.f; },
     filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount,
     period: el => { UI.period = +el.dataset.d; render(); }, bucket: el => { UI.bucket = el.dataset.b; render(); },
@@ -442,14 +502,15 @@
     'copy-order': () => { const L = RES.filter(r => r.status === 'order' || r.status === 'watch').sort((a, b) => RANK[a.status] - RANK[b.status]); copy('À commander :\n' + L.filter(r => r.rest > 0).map(r => `- ${r.name} : ${fmt(r.restStacks)} stacks (${fmt(r.rest)} unités)`).join('\n')); },
     'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n')); },
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
-    'del-refill': el => { const rf = S.refills.find(r => String(r.id) === el.dataset.id); if (rf && rf.orderId) { const o = S.orders.find(x => x.id === rf.orderId); if (o) o.rt = 0; } S.refills = S.refills.filter(r => String(r.id) !== el.dataset.id); save(); recompute(); render(); },
+    'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
     'save-block': el => saveBlock(el.dataset.n),
-    'save-settings': () => { S.settings.maxStacks = Math.max(1, +val('s-max') || 108); S.settings.coverDays = Math.max(1, +val('s-cover') || 5); save(); recompute(); render(); toast('✅ Réglages enregistrés'); },
-    'add-block': () => { const n = val('nb').trim(); if (!n) return; if (!S.extra.includes(n) && !resOf(n)) S.extra.push(n); save(); recompute(); render(); toast('✅ Bloc ajouté'); },
+    'save-settings': () => { emit('settings', { maxStacks: Math.max(1, +val('s-max') || 108), coverDays: Math.max(1, +val('s-cover') || 5) }); commit('✅ Réglages enregistrés'); },
+    'add-block': () => { const n = val('nb').trim(); if (!n) return; if (!resOf(n)) emit('extra', { n }); commit('✅ Bloc ajouté'); },
+    'save-sync': async () => { SY = { url: val('sy-url').trim(), code: val('sy-code').trim(), who: val('sy-who').trim() }; lsSet('shopsite_sync', SY); if (!syncOn()) { toast('Partage désactivé (adresse ou code vide).'); return render(); } syncState = { ok: null, msg: '' }; await pull(); toast(syncState.ok ? '✅ Partage actif : tout est synchronisé' : '❌ ' + (syncState.msg || 'Connexion impossible')); render(); },
     'load-url': async () => { const u = val('url').trim(); if (!u) return toast('❌ Colle d\'abord un lien.'); S.settings.csvUrl = u; save(); try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw 0; await ingest(await r.text(), 'lien Google Sheets'); } catch (_) { toast('❌ Lien inaccessible. Vérifie qu\'il est bien « publié sur le web » en CSV.'); } },
-    export: () => download('sauvegarde-shop-' + C.dayKey(Date.now()) + '.json', JSON.stringify(S, null, 1), 'application/json'),
-    import: () => pickFile(t => { try { const r = JSON.parse(t); if (!r.settings || !r.blocks) throw 0; S = Object.assign(DEF(), r); save(); recompute(); render(); toast('✅ Sauvegarde restaurée'); } catch (_) { toast('❌ Fichier de sauvegarde invalide.'); } }),
-    reset: async () => { if (!confirm('Tout effacer sur ce navigateur ? (comptages, seuils, données chargées)')) return; localStorage.removeItem(KEY); await IDB.set(null); S = DEF(); LOGS = []; recompute(); render(); toast('Tout est effacé.'); }
+    export: () => download('sauvegarde-shop-' + C.dayKey(Date.now()) + '.json', JSON.stringify({ events: EV }, null, 1), 'application/json'),
+    import: () => pickFile(t => { try { const r = JSON.parse(t); const evs = r.events || (r.blocks ? legacyToEvents(r) : null); if (!evs) throw 0; const have = new Set(EV.map(x => x.id)); evs.forEach(x => { if (!have.has(x.id)) { EV.push(x); OUT.add(x.id); } }); commit('✅ Sauvegarde restaurée'); } catch (_) { toast('❌ Fichier de sauvegarde invalide.'); } }),
+    reset: async () => { if (!confirm('Tout effacer sur CE navigateur ? (données chargées, comptages en local). Si le partage est actif, les comptages de l\'équipe reviendront au prochain rafraîchissement.')) return; EV = []; OUT = new Set(); lsSet('shopsite_migrated', true); persistEv(); localStorage.removeItem(KEY); await IDB.set(null); S = DEF(); LOGS = []; rebuild(); recompute(); render(); toast('Effacé sur ce navigateur.'); }
   };
   document.addEventListener('click', ev => {
     const a = ev.target.closest('[data-act]'); if (a && ACT[a.dataset.act]) { ACT[a.dataset.act](a); if (a.dataset.act === 'goto') return; ev.preventDefault(); return; }
@@ -476,8 +537,8 @@
       if (r.ok) { const t = await r.text(); if (t.length > 50 && t.length !== S.meta.len) await ingest(t, 'data/logs.csv'); }
     } catch (_) { }
     /* actualisation automatique depuis le lien Google Sheets publié (au démarrage, puis toutes les 10 min) */
-    const refresh = async () => { const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)'); } catch (_) { } };
-    refresh(); setInterval(refresh, 10 * 60 * 1000);
+    const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)', true); } catch (_) { } };
+    refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(pull, 30 * 1000);
   })();
-  window.__app = { get S() { return S; }, ingest, demoCSV };
+  window.__app = { get S() { return S; }, ingest, demoCSV, pull, get EV() { return EV; } };
 })();
