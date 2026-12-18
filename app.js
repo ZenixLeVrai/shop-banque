@@ -106,10 +106,14 @@
     const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)]);
     RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST));
     PEND = new Map(); S.orders.forEach(o => { if (!o.rt) PEND.set(o.bloc, (PEND.get(o.bloc) || 0) + o.q); });
-    RES.forEach(r => { r.pending = PEND.get(r.name) || 0; r.rest = Math.max(0, r.toOrderUnits - r.pending); r.restStacks = Math.ceil(r.rest / r.stack); });
+    RES.forEach(r => { r.cat = (S.blocks[r.name] || {}).cat || C.catOf(r.name); r.pending = PEND.get(r.name) || 0; r.rest = Math.max(0, r.toOrderUnits - r.pending); r.restStacks = Math.ceil(r.rest / r.stack); });
     ALL = LOGS.length ? C.analyze(LOGS) : null;
   }
   const resOf = n => RES.find(r => r.name === n);
+  const catOrder = () => { const base = C.CATS.map(c => c.id), o = (S.settings.catOrder || []).filter(id => base.includes(id)); return o.concat(base.filter(id => !o.includes(id))); };
+  const catInfo = id => C.CATS.find(c => c.id === id) || C.CATS[C.CATS.length - 1];
+  const catLabel = id => catInfo(id).emoji + ' ' + catInfo(id).label;
+  const byCat = (a, b) => catOrder().indexOf(a.cat) - catOrder().indexOf(b.cat) || a.name.localeCompare(b.name);
   const counts = () => { const c = { order: 0, watch: 0, ok: 0, recount: 0, nodate: 0, todo: 0 }; RES.forEach(r => c[r.status]++); return c; };
   const LBL = { order: 'À commander', watch: 'À surveiller', ok: 'OK', recount: 'À recompter', nodate: 'Date manquante', todo: 'Pas encore compté' };
   const tag = s => `<span class="tag ${s}">${LBL[s]}</span>`;
@@ -151,7 +155,7 @@
   const G = '#2e9e5b', O = '#f29d1f', B = '#2d6edf', V = '#7a5af8';
 
   /* ---------- Pages ---------- */
-  const UI = { filter: 'all', q: '', sort: 'urg', period: 30, scount: false, sq: '', st: 'all', from: '', to: '', page: 0, bucket: 'week' };
+  const UI = { filter: 'all', q: '', sort: 'urg', period: 30, scount: false, sq: '', st: 'all', from: '', to: '', page: 0, bucket: 'week', icat: 'all', cat: 'all' };
   const TITLES = {
     accueil: ['Accueil', 'Le résumé de ton shop en un coup d\'œil'], stock: ['Stock', 'Combien il reste de chaque bloc'],
     inventaire: ['Faire l\'inventaire', 'Note ce que tu as compté dans les coffres'], commande: ['À commander', 'Ce qu\'il faut remettre en rayon'],
@@ -195,60 +199,73 @@
   P.stock = () => {
     if (!RES.length) return hero();
     const c = counts();
-    return `<div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
+    return `<div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="catf"><option value="all">Tous les types</option>${catOrder().map(id => `<option value="${id}">${catLabel(id)}</option>`).join('')}</select><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option><option value="type">Trier : type (ordre du shop)</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
       <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th class="hm">Remplissage</th><th class="num hm">Seuil (stacks)</th><th class="num hm">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
   };
   function stockRows() {
-    let L = RES.filter(r => (UI.filter === 'all' || r.status === UI.filter || (UI.filter === 'recount' && r.status === 'nodate')) && (!UI.q || r.name.toLowerCase().includes(UI.q.toLowerCase())));
+    let L = RES.filter(r => (UI.filter === 'all' || r.status === UI.filter || (UI.filter === 'recount' && r.status === 'nodate')) && (!UI.q || r.name.toLowerCase().includes(UI.q.toLowerCase())) && (UI.cat === 'all' || r.cat === UI.cat));
     const s = UI.sort;
-    L.sort(s === 'az' ? (a, b) => a.name.localeCompare(b.name) : s === 'sales' ? (a, b) => b.sales30 - a.sales30 : s === 'days' ? (a, b) => (a.daysLeft == null) - (b.daysLeft == null) || a.daysLeft - b.daysLeft
+    L.sort(s === 'type' ? byCat : s === 'az' ? (a, b) => a.name.localeCompare(b.name) : s === 'sales' ? (a, b) => b.sales30 - a.sales30 : s === 'days' ? (a, b) => (a.daysLeft == null) - (b.daysLeft == null) || a.daysLeft - b.daysLeft
       : (a, b) => RANK[a.status] - RANK[b.status] || (a.fill || 0) - (b.fill || 0) || a.name.localeCompare(b.name));
-    $('#stock-body').innerHTML = L.length ? L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}${r.pending ? ' · <b>+' + fmt(r.pending) + ' en commande</b>' : ''}</span></td>
+    $('#stock-body').innerHTML = L.length ? L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">${catInfo(r.cat).emoji} ${e(catInfo(r.cat).label)} · stack de ${r.stack}${r.pending ? ' · <b>+' + fmt(r.pending) + ' en commande</b>' : ''}</span></td>
       <td class="num">${r.stock == null ? '—' : fmt(r.stock)}</td><td class="num">${r.stacks == null ? '—' : nf1.format(r.stacks)}</td>
       <td class="hm">${r.fill == null ? '' : `<div class="bar ${r.status}"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div>`}</td>
       <td class="num hm">${fmt(r.thrStacks)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num hm">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
       : `<tr><td colspan="7" class="empty">Aucun bloc ne correspond.</td></tr>`;
   }
-  P.stock.after = () => { $('#sort').value = UI.sort; stockRows(); $('#q').oninput = ev => { UI.q = ev.target.value; stockRows(); }; $('#sort').onchange = ev => { UI.sort = ev.target.value; stockRows(); }; };
+  P.stock.after = () => { $('#sort').value = UI.sort; $('#catf').value = UI.cat; $('#catf').onchange = ev => { UI.cat = ev.target.value; stockRows(); }; stockRows(); $('#q').oninput = ev => { UI.q = ev.target.value; stockRows(); }; $('#sort').onchange = ev => { UI.sort = ev.target.value; stockRows(); }; };
 
   P.inventaire = () => {
     if (!RES.length) return hero();
-    return `<div class="callout">📝 <b>Comment faire ?</b> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</div>
+    return `<details class="callout"><summary style="cursor:pointer"><b>📝 Comment faire ?</b> <span class="muted">(clique pour lire)</span></summary><p style="margin-top:8px"> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</p></details>
     <div class="card mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
     <p class="hint mt">Astuce : la date compte ! Seules les ventes et achats <i>après</i> cette date seront retirés / ajoutés au stock.</p>
+    <div class="pills" id="icats" style="margin-bottom:12px"><button class="pill ${UI.icat === 'all' ? 'on' : ''}" data-act="icat" data-c="all">Tous</button>${catOrder().filter(id => RES.some(r => r.cat === id)).map(id => `<button class="pill ${UI.icat === id ? 'on' : ''}" data-act="icat" data-c="${id}">${catLabel(id)} (${RES.filter(r => r.cat === id).length})</button>`).join('')}</div>
     <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>`;
   };
-  function invRows() {
-    const q = val('iq').toLowerCase(), only = $('#only').checked; UI.scount = only;
-    const keep = {}; $$('#inv-body tr').forEach(tr => { const g = x => $('[data-' + x + ']', tr).value; if (g('u') !== '' || g('t') !== '' || g('p') !== '' || g('l') !== '' || g('x') !== '') keep[tr.dataset.n] = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') }; });
-    const L = RES.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!only || r.status === 'todo' || keep[r.name]));
-    $('#inv-body').innerHTML = L.map(r => { const b = S.blocks[r.name] || {}, k = keep[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"><td><span class="name" data-edit="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
+  let INV = {};
+  function snapInv() {
+    $$('#inv-body tr[data-n]').forEach(tr => { const n = tr.dataset.n, g = x => $('[data-' + x + ']', tr).value, v = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') };
+      if (v.u !== '' || v.s !== '' || v.x !== '' || v.t !== '' || v.p !== '' || (v.l !== '' && Number(v.l) !== (S.blocks[n] || {}).lot)) INV[n] = v; else delete INV[n]; });
+  }
+  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"><td><span class="name" data-edit="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
       <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
       <td data-label="Lot de vente (unités)"><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
       <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
       <td data-label="Tonneau (stacks + unités en vrac)"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:92px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:92px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
       <td data-label="Total unités"><input type="number" min="0" step="1" class="num-in" data-u value="${e(k.u)}"></td>
-      <td data-label="Seuil (stacks)"><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; }).join('') || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
+      <td data-label="Seuil (stacks)"><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; };
+  function invRows() {
+    snapInv();
+    const q = val('iq').toLowerCase(), only = $('#only').checked; UI.scount = only;
+    const L = RES.filter(r => (UI.icat === 'all' || r.cat === UI.icat) && (!q || r.name.toLowerCase().includes(q)) && (!only || r.status === 'todo' || INV[r.name])).sort(byCat);
+    let last = null, html = '';
+    for (const r of L) {
+      if (r.cat !== last) { last = r.cat; const g = L.filter(x => x.cat === r.cat); html += `<tr class="cat-row"><td colspan="7">${catLabel(r.cat)} <span class="muted">· ${g.length} bloc${g.length > 1 ? 's' : ''}, ${g.filter(x => x.status === 'todo').length} pas comptés</span></td></tr>`; }
+      html += rowHtml(r);
+    }
+    $('#inv-body').innerHTML = html || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
   }
   P.inventaire.after = () => {
     invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows;
-    $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr) return; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
+    $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.n) return; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
       if (ev.target.hasAttribute('data-u') || ev.target.hasAttribute('data-t')) return;
       const lot = Number(g('l').value) || k, p = g('p').value, s = g('s').value, x = g('x').value;
       g('u').value = (p === '' && s === '' && x === '') ? '' : String(Math.round((Number(p) || 0) * lot + (Number(s) || 0) * k + (Number(x) || 0))); };
   };
   function saveCount() {
     const T = new Date(val('ct')).getTime(); if (!T) return toast('❌ Choisis une date de comptage.');
-    let n = 0;
-    $$('#inv-body tr').forEach(tr => {
-      const name = tr.dataset.n, u = $('[data-u]', tr).value, t = $('[data-t]', tr).value, l = $('[data-l]', tr).value, d = { n: name }; let ch = false;
-      if (l !== '' && Number(l) !== (S.blocks[name] || {}).lot) { d.lot = Number(l); ch = true; }
-      if (u !== '') { d.count = Number(u); d.countT = T; n++; ch = true; }
-      if (t !== '') { d.threshold = Number(t); ch = true; }
+    snapInv(); let n = 0;
+    for (const name of Object.keys(INV)) {
+      const v = INV[name], d = { n: name }; let ch = false;
+      if (v.l !== '' && Number(v.l) !== (S.blocks[name] || {}).lot) { d.lot = Number(v.l); ch = true; }
+      if (v.u !== '') { d.count = Number(v.u); d.countT = T; n++; ch = true; }
+      if (v.t !== '') { d.threshold = Number(v.t); ch = true; }
       if (ch) emit('block', d);
-    });
-    commit(`✅ ${n} bloc(s) enregistré(s)`);
+    }
+    INV = {}; commit(`✅ ${n} bloc(s) enregistré(s)`);
   }
+
   P.commande = () => {
     if (!RES.length) return hero();
     const L = RES.filter(r => r.status === 'order' || r.status === 'watch').sort((a, b) => RANK[a.status] - RANK[b.status] || a.fill - b.fill);
@@ -257,7 +274,7 @@
     const st = o => { const r = resOf(o.bloc); return r ? nf1.format(o.q / r.stack) : '?'; };
     return `<div class="grid g4"><div class="card kpi red"><small>Blocs à commander</small><b>${need.length}</b><span>${need.filter(r => r.status === 'order').length} urgents</span></div><div class="card kpi gold"><small>Reste à commander</small><b>${fmt(tot)} stacks</b><span>≈ ${nf1.format(tot / 54)} double-coffres</span></div><div class="card kpi violet"><small>En attente de réception</small><b>${pend.length}</b><span>commande(s) passée(s)</span></div><div class="card kpi grey"><small>Pas encore comptés</small><b>${fmt(todo)}</b><span>invisibles dans cette liste</span></div></div>
     <div class="card mt"><div class="row"><h2 class="sp">🛒 Liste de courses</h2><button class="btn" data-act="copy-order">📋 Copier la liste</button></div><p class="hint">Quantité = ce qu'il faut pour remplir le shop au maximum (${S.settings.maxStacks} stacks), moins ce qui est déjà commandé.</p>
-    ${L.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">En stock</th><th class="num">Déjà en commande (stacks)</th><th class="num">À commander (stacks)</th><th class="num">À commander (unités)</th><th>État</th><th></th></tr></thead><tbody>${L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span></td><td class="num">${fmt(r.stock)}</td><td class="num">${r.pending ? nf1.format(r.pending / r.stack) : '—'}</td><td class="num"><b>${r.rest ? fmt(r.restStacks) : '—'}</b></td><td class="num">${r.rest ? fmt(r.rest) : '—'}</td><td>${r.rest || !r.pending ? tag(r.status) : '<span class="tag recount">Déjà commandé</span>'}</td><td class="right">${r.rest ? `<button class="btn sm" data-act="quick-order" data-n="${e(r.name)}" data-q="${r.rest}">Commandé</button> ` : ''}<button class="btn sm" data-act="quick-refill" data-n="${e(r.name)}" data-q="${r.toOrderUnits}">J'ai rempli</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">🎉 Rien à commander.${todo ? ' (Compte tes blocs pour que le site puisse t\'alerter.)' : ''}</div>`}</div>
+    ${L.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">En stock</th><th class="num">Déjà en commande (stacks)</th><th class="num">À commander (stacks)</th><th class="num">À commander (unités)</th><th>État</th><th></th></tr></thead><tbody>${L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">${catLabel(r.cat)}</span></td><td class="num">${fmt(r.stock)}</td><td class="num">${r.pending ? nf1.format(r.pending / r.stack) : '—'}</td><td class="num"><b>${r.rest ? fmt(r.restStacks) : '—'}</b></td><td class="num">${r.rest ? fmt(r.rest) : '—'}</td><td>${r.rest || !r.pending ? tag(r.status) : '<span class="tag recount">Déjà commandé</span>'}</td><td class="right">${r.rest ? `<button class="btn sm" data-act="quick-order" data-n="${e(r.name)}" data-q="${r.rest}">Commandé</button> ` : ''}<button class="btn sm" data-act="quick-refill" data-n="${e(r.name)}" data-q="${r.toOrderUnits}">J'ai rempli</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">🎉 Rien à commander.${todo ? ' (Compte tes blocs pour que le site puisse t\'alerter.)' : ''}</div>`}</div>
     <div class="card mt"><h2>📦 Commandes aux fournisseurs</h2><p class="hint">Note ce que tu as commandé. Le stock n'augmente qu'une fois la commande marquée « Reçue ».</p>
     <div class="row"><input id="ob" list="dl-b" placeholder="Bloc" class="search"><input id="oq" type="number" min="1" class="num-in" placeholder="Quantité"><select id="ou"><option value="s">stacks</option><option value="u">unités</option></select><input id="of" placeholder="Fournisseur (facultatif)"><input id="on" placeholder="Note (facultatif)"><button class="btn primary" data-act="add-order">Ajouter la commande</button></div>
     <h3 style="margin:18px 0 8px;font-size:15px">⏳ En attente de réception</h3>
@@ -272,6 +289,7 @@
     if (!(q > 0)) return toast('❌ Quantité invalide.');
     emit('refill', { id: newId(), bloc: name, q: Math.round(q), note: note || '', t: Date.now() }); commit('✅ Réapprovisionnement noté');
   }
+  function moveCat(id, d) { const o = catOrder(), i = o.indexOf(id), j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; emit('settings', { catOrder: o }); commit(); }
   function addOrder(name, q, fo, note) {
     if (!resOf(name)) return toast('❌ Bloc inconnu : ajoute-le d\'abord dans Réglages.');
     if (!(q > 0)) return toast('❌ Quantité invalide.');
@@ -297,6 +315,19 @@
     const keys = Array.from(m.keys()).sort();
     return { keys, under: keys.map(k => Math.round(m.get(k).u / m.get(k).n * 100)), fill: keys.map(k => Math.round(m.get(k).f / m.get(k).n * 100)) };
   }
+  function catRows(A) {
+    const bm = new Map(Array.from(A.blocks.values()).map(b => [b.name, b]));
+    return catOrder().map(id => { const bl = RES.filter(r => r.cat === id); if (!bl.length) return null; let v = 0, qv = 0; for (const r of bl) { const x = bm.get(r.name); if (x) { v += x.v; qv += x.qv; } }
+      const cnt = bl.filter(r => r.stock != null);
+      return { id, n: bl.length, counted: cnt.length, stacks: cnt.reduce((a, r) => a + Math.max(0, r.stacks), 0), v, qv, order: bl.filter(r => r.status === 'order').length, watch: bl.filter(r => r.status === 'watch').length, ok: bl.filter(r => r.status === 'ok').length }; }).filter(Boolean);
+  }
+  function catSection(A) {
+    const rows = catRows(A);
+    return `<h2 style="margin:26px 0 12px;font-size:19px">🗂️ Par type de bloc</h2><div class="grid g2">${cc('t-sales', '💰 Ventes par type', 'Or encaissé sur la période choisie', 'tall')}${cc('t-state', '🚦 État du stock par type', 'Nombre de blocs', 'tall')}</div>
+    <div class="card mt"><div class="scroll"><table class="tbl"><thead><tr><th>Type</th><th class="num">Blocs</th><th class="num">Comptés</th><th class="num">Stacks en stock</th><th class="num">Ventes (période)</th><th class="num">À commander</th></tr></thead><tbody>${rows.map(r => `<tr><td><span class="name" data-act="cat-go" data-c="${r.id}">${catLabel(r.id)}</span></td><td class="num">${r.n}</td><td class="num">${r.counted}</td><td class="num">${r.counted ? fmt(r.stacks) : '—'}</td><td class="num">${gold(r.v)}</td><td class="num">${r.order ? '<span class="tag order">' + r.order + '</span>' : '—'}</td></tr>`).join('')}</tbody></table></div></div>
+    <h2 style="margin:26px 0 12px;font-size:19px">💰 Ventes et achats</h2>`;
+  }
+
   function stockSection() {
     const c = counts(), counted = RES.filter(r => r.stock != null);
     if (!counted.length) return `<div class="callout mt">📦 <b>État du stock :</b> les statistiques de stock apparaîtront dès que tu auras compté quelques blocs (menu « Faire l'inventaire »).</div>`;
@@ -304,7 +335,7 @@
     return `<h2 style="margin:26px 0 12px;font-size:19px">📦 État du stock (aujourd'hui)</h2>
     <div class="grid g5">${kpi('green', 'Blocs comptés', fmt(counted.length), `sur ${fmt(RES.length)} blocs`)}${kpi('', 'Remplissage moyen', Math.round(fill * 100) + ' %', 'des shops comptés')}${kpi('gold', 'Stacks en stock', fmt(tot), `≈ ${nf1.format(tot / 54)} double-coffres`)}${kpi('red', 'Sous le seuil', fmt(c.order), `${fmt(c.watch)} à surveiller`)}${kpi('grey', 'En rupture', fmt(out), 'stock à zéro ou moins')}</div>
     <div class="grid g2 mt">${cc('s-status', '🥧 Répartition des blocs', 'Par état')}${cc('s-risk', '⏳ Les plus proches de la rupture', 'Jours de stock restants, d\'après les ventes des 30 derniers jours')}${cc('s-hist', '📉 Part des blocs sous le seuil', 'Dans le temps, en % des blocs comptés (se construit au fil des comptages)')}${cc('s-fill', '📊 Remplissage moyen', 'Dans le temps, en % de la capacité')}</div>
-    <h2 style="margin:26px 0 12px;font-size:19px">💰 Ventes et achats</h2>`;
+    `;
   }
 
   /* --- Statistiques --- */
@@ -316,7 +347,7 @@
     const kp = (cl, t, v, s) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`;
     return `<div class="row"><div class="pills">${PER.map(([d, l]) => `<button class="pill ${UI.period === d ? 'on' : ''}" data-act="period" data-d="${d}">${l}</button>`).join('')}</div><span class="sp"></span><span class="muted">Du ${dShort(A.first)} au ${dShort(A.last)}</span></div>
     <div class="grid g5 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
-    ${stockSection()}<div class="grid g2 mt"><div class="card"><h2>📈 Ventes et achats par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
+    ${stockSection()}${catSection(A)}<div class="grid g2 mt"><div class="card"><h2>📈 Ventes et achats par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
     <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div>
     <div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
     <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div>
@@ -347,6 +378,11 @@
         mk('s-hist', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Blocs sous le seuil', data: H.under, borderColor: '#d64545', backgroundColor: '#d6454533', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
         mk('s-fill', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Remplissage moyen', data: H.fill, borderColor: B, backgroundColor: B + '33', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
       } }
+    { const cr = catRows(A); if (cr.length) {
+      const sc = cr.filter(r => r.v > 0).sort((a, b) => b.v - a.v);
+      mk('t-sales', 'bar', { labels: sc.map(r => catLabel(r.id)), datasets: [{ label: 'Ventes', data: sc.map(r => Math.round(r.v)), backgroundColor: G }] }, { h: true, unit: ' g' });
+      mk('t-state', 'bar', { labels: cr.map(r => catLabel(r.id)), datasets: [{ label: 'À commander', data: cr.map(r => r.order), backgroundColor: '#d64545' }, { label: 'À surveiller', data: cr.map(r => r.watch), backgroundColor: O }, { label: 'OK', data: cr.map(r => r.ok), backgroundColor: G }, { label: 'Pas comptés', data: cr.map(r => r.n - r.counted), backgroundColor: '#8b95a8' }] }, { h: true, stack: true });
+    } }
     const W = C.bucketDays(A.dayList, UI.bucket);
     mk('c-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Ventes', data: W.map(w => Math.round(w.v)), backgroundColor: G }, { label: 'Achats', data: W.map(w => Math.round(w.a)), backgroundColor: O }] }, { unit: ' g' });
     mk('c-hour', 'bar', { labels: A.hours.map((_, i) => i + 'h'), datasets: [{ label: 'Transactions', data: A.hours.map(h => h.n), backgroundColor: B }] });
@@ -390,7 +426,7 @@
     <div class="grid g5 mt">${kpi('green', 'A dépensé', gold(A.sales), `${fmt(A.nSales)} achats · n°${rankOf(all, 'v', name)} sur ${fmt(all.length)}`)}${kpi('', 'T\'a vendu', gold(A.buys), `${fmt(A.nBuys)} ventes au shop · n°${rankOf(all, 'a', name)}`)}${kpi('gold', 'Transactions', fmt(A.n), `sur ${spanD} jours`)}${kpi('violet', 'Panier moyen', gold(basket), `moyenne du shop : ${gold(shopAvg)}`)}${kpi('grey', 'Blocs différents', fmt(A.blocks.size), 'achetés ou vendus')}
     ${kpi('orange', 'Jours actifs', fmt(A.dayList.length), `${Math.round(A.dayList.length / spanD * 100)} % des jours`)}${kpi('', 'Heure favorite', bh + ' h', `${fmt(A.hours[bh].n)} transactions`)}${kpi('', 'Jour favori', WD[bw], `${fmt(A.wd[bw].n)} transactions`)}${kpi('green', 'Record en un jour', bestDay ? fmt(bestDay.n) + ' trans.' : '—', bestDay ? dShort(bestDay.t) : '')}${kpi('grey', 'Solde pour le shop', gold(A.sales - A.buys), 'ventes − achats')}</div>
     <div class="row mt"><span class="sp"></span>${bucketPills()}</div>
-    <div class="grid g2 mt">${cc('p-week', '📅 Ses dépenses dans le temps', 'Or dépensé (vert) et or reçu du shop (orange)')}${cc('p-cum', '📈 Total dépensé depuis le début', 'Cumul en or')}${cc('p-hour', '🕒 À quelle heure ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-top', '🏆 Ses blocs favoris', 'Or dépensé par bloc', 'tall')}${cc('p-share', '🥧 Répartition de ses dépenses', 'Les 6 blocs principaux', 'tall')}</div>
+    <div class="grid g2 mt">${cc('p-week', '📅 Ses dépenses dans le temps', 'Or dépensé (vert) et or reçu du shop (orange)')}${cc('p-cum', '📈 Total dépensé depuis le début', 'Cumul en or')}${cc('p-hour', '🕒 À quelle heure ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-top', '🏆 Ses blocs favoris', 'Or dépensé par bloc', 'tall')}${cc('p-share', '🥧 Répartition de ses dépenses', 'Les 6 blocs principaux', 'tall')}${cc('p-cat', '🗂️ Ses types préférés', 'Or dépensé par type de bloc', 'tall')}</div>
     <div class="card mt"><h2>🔥 Ses heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il vient à ce moment.</p>${heat(A)}</div>
     <div class="grid g2 mt"><div class="card"><h2>📦 Détail par bloc</h2><div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Acheté</th><th class="num">Dépensé</th><th class="num">Vendu au shop</th><th class="num">Reçu</th></tr></thead><tbody>${Array.from(A.blocks.values()).sort((a, b) => (b.v + b.a) - (a.v + a.a)).map(b => `<tr><td><span class="name" data-block="${e(b.name)}">${e(b.name)}</span></td><td class="num">${fmt(b.qv)}</td><td class="num">${gold(b.v)}</td><td class="num">${fmt(b.qa)}</td><td class="num">${gold(b.a)}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><h2>🧾 Ses dernières transactions</h2>${txTable(ls.slice(-30).reverse(), false)}</div></div>`;
@@ -404,7 +440,7 @@
     for (const l of ls) { if (l.ty === 'V') { sq += l.q; sg += l.g; lastV = l; cl.set(l.p, (cl.get(l.p) || 0) + l.g); } else { bq += l.q; bg += l.g; sel.set(l.p, (sel.get(l.p) || 0) + l.g); } }
     const pS = sq ? sg / sq : 0, pB = bq ? bg / bq : 0, ords = S.orders.filter(o => o.bloc === name).sort((a, b) => b.t - a.t), refs = S.refills.filter(x => x.bloc === name).sort((a, b) => b.t - a.t);
     PF = { kind: 'bloc', name, A, ls, cl, sel };
-    return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">📦 ${e(name)}</h2>${tag(r.status)}<button class="btn" data-act="edit-block" data-n="${e(name)}">✏️ Compter / modifier</button></div>
+    return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">📦 ${e(name)}</h2>${tag(r.status)}<span class="tag auto" style="font-size:13px;padding:3px 10px">${catLabel(r.cat)}</span><button class="btn" data-act="edit-block" data-n="${e(name)}">✏️ Compter / modifier</button></div>
     <p class="muted">Stack de ${r.stack}${b.lot ? ' · lot de vente : ' + b.lot : ''} · seuil ${fmt(r.thrStacks)} stacks${r.thrAuto ? ' (auto)' : ''} · capacité ${fmt(r.maxUnits)} unités${ls.length ? ' · première transaction le ' + dShort(A.first) : ''}</p></div>
     <div class="grid g5 mt">${kpi(r.status === 'order' ? 'red' : r.status === 'watch' ? 'orange' : 'green', 'Stock actuel', r.stock == null ? '—' : fmt(r.stock), r.stock == null ? 'pas encore compté' : nf1.format(r.stacks) + ' stacks · ' + Math.round(r.fill * 100) + ' % plein')}${kpi('orange', 'Jours restants', r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft), `≈ ${nf1.format(r.perDay)} vendus / jour`)}${kpi('violet', 'En commande', fmt(r.pending), r.pending ? nf1.format(r.pending / r.stack) + ' stacks en attente' : 'rien en attente')}${kpi('green', 'Chiffre d\'affaires', gold(sg), `${fmt(sq)} unités vendues` + (blocks.length ? ` · n°${rankOf(blocks, 'v', name)} sur ${blocks.length}` : ''))}${kpi('', 'Dépensé en achats', gold(bg), `${fmt(bq)} unités rachetées aux joueurs`)}
     ${kpi('gold', 'Prix de vente actuel', lastV ? nf2.format(lastV.pu) + ' g' : '—', pS ? `moyenne : ${nf2.format(pS)} g / unité` : '')}${kpi('', 'Prix d\'achat moyen', pB ? nf2.format(pB) + ' g' : '—', pS && pB ? `marge : ${nf2.format(pS - pB)} g / unité` : 'pas de rachat')}${kpi('grey', 'Ventes sur 30 jours', fmt(r.sales30), 'unités')}${kpi('violet', 'Clients différents', fmt(cl.size), 'ont acheté ce bloc')}${kpi('grey', 'Transactions', fmt(A.n), `${fmt(A.nSales)} ventes · ${fmt(A.nBuys)} achats`)}</div>
@@ -412,6 +448,7 @@
     <div class="grid g2 mt">${r.hasCount && r.countT ? cc('p-stock', '📉 Stock dans le temps', 'Depuis le dernier comptage, avec le seuil en pointillés') : ''}${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
     ${sel.size ? `<div class="grid g2 mt">${cc('p-sel', '📥 Qui rapporte ce bloc au shop ?', 'Or payé aux joueurs qui te le vendent', 'tall')}<div class="card"><h2>🕑 Les 5 plus gros acheteurs</h2>${Array.from(cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v]) => `<div class="urgent"><div class="sp"><span class="name" data-player="${e(n)}">${e(n)}</span></div><b>${gold(v)}</b></div>`).join('')}</div></div>` : ''}
     <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Quand ce bloc se vend le plus.</p>${heat(A)}</div>` : '<div class="callout mt">Ce bloc n\'a encore aucune transaction.</div>'}
+    <div class="card mt"><h2>${catLabel(r.cat)} — autres blocs de ce type</h2><div class="pills mt">${RES.filter(x => x.cat === r.cat && x.name !== name).map(x => `<button class="pill" data-block="${e(x.name)}">${e(x.name)}</button>`).join('') || '—'}</div></div>
     <div class="grid g2 mt"><div class="card"><h2>🚚 Commandes et réapprovisionnements</h2>${ords.length || refs.length ? `<table class="tbl"><tbody>${ords.map(o => `<tr><td>${dFmt(o.rt || o.t)}</td><td>${o.rt ? '<span class="tag ok">Commande reçue</span>' : '<span class="tag recount">Commande en attente</span>'}</td><td class="num">${fmt(o.q)}</td><td>${e(o.fo)}</td></tr>`).join('')}${refs.filter(x => !x.orderId).map(x => `<tr><td>${dFmt(x.t)}</td><td><span class="tag auto">Réappro</span></td><td class="num">${fmt(x.q)}</td><td>${e(x.note)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Rien pour ce bloc.</div>'}</div>
     <div class="card"><h2>🧾 Dernières transactions</h2>${txTable(ls.slice(-30).reverse(), true)}</div></div>`;
   }
@@ -440,6 +477,8 @@
       const tb = Array.from(A.blocks.values()).sort((a, b) => b.v - a.v).filter(b => b.v > 0).slice(0, 10);
       mk('p-top', 'bar', { labels: tb.map(b => b.name), datasets: [{ label: 'Dépensé', data: tb.map(b => Math.round(b.v)), backgroundColor: G }] }, { h: true, unit: ' g' });
       const all = Array.from(A.blocks.values()).filter(b => b.v > 0).sort((a, b) => b.v - a.v), top = all.slice(0, 6), rest = all.slice(6).reduce((s, b) => s + b.v, 0);
+      { const cm = new Map(); A.blocks.forEach(b => { if (b.v > 0) { const id = (S.blocks[b.name] || {}).cat || C.catOf(b.name); cm.set(id, (cm.get(id) || 0) + b.v); } });
+        const ce = Array.from(cm.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10); mk('p-cat', 'bar', { labels: ce.map(x => catLabel(x[0])), datasets: [{ label: 'Dépensé', data: ce.map(x => Math.round(x[1])), backgroundColor: B }] }, { h: true, unit: ' g' }); }
       mk('p-share', 'doughnut', { labels: top.map(b => b.name).concat(rest ? ['Autres'] : []), datasets: [{ data: top.map(b => Math.round(b.v)).concat(rest ? [Math.round(rest)] : []), backgroundColor: PAL, borderWidth: 0 }] }, { unit: ' g' });
     } else {
       { const r = resOf(PF.name), sr = r && stockSeries(r, 90); if (sr) mk('p-stock', 'line', { labels: sr.keys.map(k => k.slice(5)), datasets: [{ label: 'Stock', data: sr.vals, borderColor: B, backgroundColor: B + '33', fill: true, tension: .2, pointRadius: 1 }, { label: 'Seuil', data: sr.keys.map(() => r.thrUnits), borderColor: '#d64545', borderDash: [6, 4], pointRadius: 0, fill: false }] }, { unit: ' unités' }); }
@@ -484,6 +523,9 @@
     <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-settings">Enregistrer</button></div>
     <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
+    <div class="card"><h2>🗂️ Types de blocs</h2><p class="hint">Mets les types dans <b>l'ordre où ton shop est rangé</b> : la page « Faire l'inventaire » suivra cet ordre, pour que tu fasses le tour une seule fois. Chaque bloc est classé automatiquement ; pour changer le type d'un bloc, clique sur son nom dans l'inventaire.</p>
+    ${catOrder().map((id, i, o) => `<div class="urgent"><div class="sp">${catLabel(id)} <span class="muted">· ${RES.filter(r => r.cat === id).length} blocs</span></div><button class="btn sm" data-act="cat-up" data-c="${id}" ${i ? '' : 'disabled'}>↑</button><button class="btn sm" data-act="cat-down" data-c="${id}" ${i < o.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('')}
+    <button class="btn mt" data-act="cat-reset">Remettre l'ordre par défaut</button></div>
     <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">✅ Tes comptages, seuils, commandes et réapprovisionnements sont déjà enregistrés en ligne (onglet « Partage » du Google Sheet) et partagés avec l\'équipe. Ce fichier est seulement une copie de secours facultative.</p>
     <div class="row"><button class="btn" data-act="export">⬇️ Télécharger une sauvegarde</button><button class="btn" data-act="import">⬆️ Restaurer une sauvegarde</button></div></div>
     <div class="card"><h2>🗑️ Tout effacer</h2><p class="hint">Supprime les données, les comptages et les réglages de ce navigateur. Impossible d'annuler.</p><button class="btn danger" data-act="reset">Tout effacer</button></div></div>`;
@@ -493,6 +535,7 @@
     const r = resOf(name) || C.computeBlock(name, S.blocks[name], BYB.get(name), [], S.settings, LAST), b = S.blocks[name] || {}, ls = (BYB.get(name) || []).slice(-6).reverse();
     modal(`<h2>${e(name)}</h2><p class="muted">${tag(r.status)} &nbsp; stack de ${r.stack} · ventes 30 j : ${fmt(r.sales30)} (≈ ${nf1.format(r.perDay)} / jour)${r.daysLeft != null ? ` · il reste ~${nf1.format(r.daysLeft)} jours` : ''}</p>
     ${r.stock != null ? `<div class="callout mt">Stock estimé : <b>${fmt(r.stock)}</b> unités (${nf1.format(r.stacks)} stacks) = comptage ${fmt(b.count)} + achats ${fmt(r.buys)} + réappros ${fmt(r.ref)} − ventes ${fmt(r.sales)}</div>` : ''}
+    <label class="f">Type de bloc <small>— classé automatiquement, change-le si besoin</small></label><select class="field" id="m-cat"><option value="">Automatique (${e(catInfo(C.catOf(name)).label)})</option>${C.CATS.map(c => `<option value="${c.id}" ${b.cat === c.id ? 'selected' : ''}>${c.emoji} ${c.label}</option>`).join('')}</select>
     <div class="grid g2"><div><label class="f">Quantité comptée (unités)</label><input class="field" id="m-c" type="number" min="0" value="${e(b.count)}"></div><div><label class="f">Date du comptage</label><input class="field" id="m-t" type="datetime-local" value="${b.countT ? localInput(b.countT) : localInput(Date.now())}"></div>
     <div><label class="f">Seuil (en stacks) <small>— vide = automatique (${C.autoThreshold(BYB.get(name) || [], r.stack, S.settings, LAST)})</small></label><input class="field" id="m-s" type="number" min="0" value="${e(b.threshold)}"></div><div><label class="f">Taille d'une stack <small>— vide = automatique (${C.autoStack(name)})</small></label><input class="field" id="m-k" type="number" min="1" value="${e(b.stack)}"></div></div>
     ${ls.length ? `<label class="f">Dernières transactions</label><table class="tbl">${ls.map(l => `<tr><td>${dFmt(l.t)}</td><td>${l.ty === 'V' ? 'Vente' : 'Achat'}</td><td class="num">${fmt(l.q)}</td><td>${e(l.p)}</td></tr>`).join('')}</table>` : ''}
@@ -501,7 +544,7 @@
   function saveBlock(name) {
     const d = { n: name }, set = (k, v) => { d[k] = v === '' ? null : Number(v); };
     set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); if (val('m-c') !== '') d.countT = new Date(val('m-t')).getTime();
-    emit('block', d); commit('✅ Enregistré');
+    d.cat = val('m-cat') || null; emit('block', d); commit('✅ Enregistré');
   }
 
   /* ---------- Données d'exemple ---------- */
@@ -536,6 +579,10 @@
   function pickFile(cb) { const i = document.createElement('input'); i.type = 'file'; i.accept = '.csv,.txt,.json'; i.onchange = () => { const f = i.files[0]; if (f) f.text().then(t => cb(t, f.name)); }; i.click(); }
   const ACT = {
     close: closeModal,
+    icat: el => { UI.icat = el.dataset.c; $$('#icats .pill').forEach(b => b.classList.toggle('on', b.dataset.c === UI.icat)); invRows(); },
+    'cat-up': el => moveCat(el.dataset.c, -1), 'cat-down': el => moveCat(el.dataset.c, 1),
+    'cat-reset': () => { emit('settings', { catOrder: [] }); commit('Ordre remis par défaut'); },
+    'cat-go': el => { UI.cat = el.dataset.c; UI.sort = 'type'; location.hash = '#/stock'; },
     'pf-kind': el => { UI.pfk = el.dataset.k; render(); },
     'edit-block': el => openBlock(el.dataset.n),
     'add-order': () => { const r = resOf(val('ob')), k = val('ou') === 's' ? (r ? r.stack : 64) : 1; addOrder(val('ob'), Number(val('oq')) * k, val('of'), val('on')); },
@@ -546,7 +593,7 @@
     filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount,
     period: el => { UI.period = +el.dataset.d; render(); }, bucket: el => { UI.bucket = el.dataset.b; render(); },
     pg: el => { UI.page += +el.dataset.d; searchRows(); },
-    'copy-order': () => { const L = RES.filter(r => (r.status === 'order' || r.status === 'watch') && r.rest > 0).sort((a, b) => RANK[a.status] - RANK[b.status]); if (!L.length) return toast('Rien à commander pour le moment.'); copy('Hi, would like to order :\n' + L.map(r => { const d = Math.max(1, Math.round(r.rest / (C.DUB * r.stack))); return `- ${d} dub${d > 1 ? 's' : ''} of ${r.name.toLowerCase()}`; }).join('\n')); },
+    'copy-order': () => { const L = RES.filter(r => (r.status === 'order' || r.status === 'watch') && r.rest > 0).sort(byCat); if (!L.length) return toast('Rien à commander pour le moment.'); copy('Hi, would like to order :\n' + L.map(r => { const d = Math.max(1, Math.round(r.rest / (C.DUB * r.stack))); return `- ${d} dub${d > 1 ? 's' : ''} of ${r.name.toLowerCase()}`; }).join('\n')); },
     'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n')); },
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
     'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
