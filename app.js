@@ -437,7 +437,7 @@
     <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-settings">Enregistrer</button></div>
     <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
-    <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">Tes comptages, seuils et réapprovisionnements sont gardés dans ce navigateur. Fais une sauvegarde de temps en temps !</p>
+    <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">✅ Tes comptages, seuils, commandes et réapprovisionnements sont déjà enregistrés en ligne (onglet « Partage » du Google Sheet) et partagés avec l\'équipe. Ce fichier est seulement une copie de secours facultative.</p>
     <div class="row"><button class="btn" data-act="export">⬇️ Télécharger une sauvegarde</button><button class="btn" data-act="import">⬆️ Restaurer une sauvegarde</button></div></div>
     <div class="card"><h2>🗑️ Tout effacer</h2><p class="hint">Supprime les données, les comptages et les réglages de ce navigateur. Impossible d'annuler.</p><button class="btn danger" data-act="reset">Tout effacer</button></div></div>`;
 
