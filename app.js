@@ -32,7 +32,7 @@
 
 
   /* ---------- Partage en équipe : journal d'événements (local + script Google) ---------- */
-  const SYNC_URL = '';   /* adresse du script Google (déploiement « application web »), à renseigner */
+  const SYNC_URL = 'https://script.google.com/macros/s/AKfycbzqAVg5QNuyc7QoZ5zEGnoSyjT0uYv_Ve2NGib3kacUOwcc1peLC7_tmiJo-fdjGe4u3Q/exec';   /* adresse du script Google (déploiement « application web »), à renseigner */
   const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (_) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { } };
   let EV = lsGet('shopsite_events', []), OUT = new Set(lsGet('shopsite_outbox', []));
