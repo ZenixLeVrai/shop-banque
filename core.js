@@ -180,25 +180,28 @@
 
   /* ---------- Types de blocs (classés automatiquement par le nom, modifiables ensuite) ---------- */
   const CATS = [
-    { id: 'bois', label: 'Bois', emoji: '🪵' }, { id: 'feuilles', label: 'Feuilles', emoji: '🍃' }, { id: 'plantes', label: 'Plantes & fleurs', emoji: '🌸' },
-    { id: 'terre', label: 'Terre & sable', emoji: '🟫' }, { id: 'pierre', label: 'Pierre & briques', emoji: '🪨' }, { id: 'minerais', label: 'Minerais & métaux', emoji: '💎' },
-    { id: 'verre', label: 'Verre', emoji: '🔷' }, { id: 'beton', label: 'Béton', emoji: '⬜' }, { id: 'terracotta', label: 'Terracotta', emoji: '🧱' },
-    { id: 'laine', label: 'Laine', emoji: '🧶' }, { id: 'teintures', label: 'Teintures & bougies', emoji: '🎨' }, { id: 'nether', label: 'Nether', emoji: '🔥' },
-    { id: 'end', label: 'End', emoji: '🌌' }, { id: 'ocean', label: 'Océan & glace', emoji: '🌊' }, { id: 'lumiere', label: 'Lumière', emoji: '💡' },
-    { id: 'redstone', label: 'Redstone & rails', emoji: '🔴' }, { id: 'utilitaires', label: 'Blocs utilitaires', emoji: '🛠️' }, { id: 'nourriture', label: 'Nourriture', emoji: '🍞' },
-    { id: 'drops', label: 'Drops & objets', emoji: '🦴' }, { id: 'equipement', label: 'Équipement & trims', emoji: '⚔️' }, { id: 'divers', label: 'Divers', emoji: '📦' }
+    { id: 'bois', label: 'Bois', emoji: '🪵' }, { id: 'pierre', label: 'Pierre & briques', emoji: '🪨' }, { id: 'terre', label: 'Terre & sable', emoji: '🟫' },
+    { id: 'terracotta', label: 'Terracotta', emoji: '🧱' }, { id: 'beton', label: 'Béton', emoji: '⬜' }, { id: 'laine', label: 'Laine', emoji: '🧶' },
+    { id: 'bougies', label: 'Bougies', emoji: '🕯️' }, { id: 'verre', label: 'Verre', emoji: '🔷' }, { id: 'teintures', label: 'Teintures', emoji: '🎨' },
+    { id: 'feuilles', label: 'Feuilles', emoji: '🍃' }, { id: 'plantes', label: 'Plantes & fleurs', emoji: '🌸' }, { id: 'nourriture', label: 'Nourriture', emoji: '🍞' },
+    { id: 'drops', label: 'Drops & objets', emoji: '🦴' }, { id: 'ocean', label: 'Océan & glace', emoji: '🌊' }, { id: 'redstone', label: 'Redstone & rails', emoji: '🔴' },
+    { id: 'utilitaires', label: 'Blocs utilitaires', emoji: '🛠️' }, { id: 'minerais', label: 'Minerais & métaux', emoji: '💎' }, { id: 'nether', label: 'Nether', emoji: '🔥' },
+    { id: 'end', label: 'End', emoji: '🌌' }, { id: 'lumiere', label: 'Lumière', emoji: '💡' }, { id: 'equipement', label: 'Équipement & trims', emoji: '⚔️' },
+    { id: 'divers', label: 'Divers', emoji: '📦' }
   ];
   const CAT_RULES = [
-    ['equipement', /armor trim|wolf armor|^mace$|trident|netherite upgrade/],
+    ['equipement', /armor trim|^mace$|trident|netherite upgrade/],
+    ['nourriture', /^(egg|blue egg|brown egg|sniffer egg)$/],
+    ['ocean', /^(wolf armor|armadillo scute)$/],
     ['feuilles', /leaves/],
     ['bois', /(^| )(log|wood|planks)$|(^| )(crimson|warped) (stem|hyphae)$|^stripped .* (stem|hyphae)$|^block of (stripped )?bamboo$|^bamboo (mosaic|planks)$/],
     ['nourriture', /^(apple|baked potato|beetroot|bread|cake|carrot|cookie|golden apple|golden carrot|glistering melon slice|melon|melon slice|potato|pumpkin|pumpkin pie|steak|wheat|hay bale|dried kelp)$|^cooked /],
     ['plantes', /sapling|propagule|seeds$|pitcher|tulip$|dried kelp block|^(allium|azalea|azure bluet|blue orchid|cactus|cornflower|dandelion|lilac|peony|poppy|rose bush|sunflower|wither rose|oxeye daisy|bamboo|sugar cane|flowering azalea|sweet berries|glow berries|kelp|mushroom stem|moss block|pale moss block)$/],
-    ['verre', /glass/], ['beton', /concrete/], ['terracotta', /terracotta/], ['laine', /wool|carpet/], ['teintures', /(^| )dye$|candle/],
+    ['verre', /glass/], ['beton', /concrete/], ['terracotta', /terracotta/], ['laine', /wool|carpet/], ['bougies', /candle/], ['teintures', /(^| )dye$/],
     ['ocean', /prismarine|coral|sponge|sea pickle|conduit|heart of the sea|nautilus|turtle (scute|shell|egg)|tropical fish|pufferfish|(^| )ice$|snow block|bucket of tadpole/],
-    ['lumiere', /glowstone|lantern|redstone lamp|(^| )lamp$/],
+    ['lumiere', /glowstone|lantern|redstone lamp|(^| )lamp$|^(torch|soul torch|copper torch|shroomlight|end rod)$|froglight/],
     ['utilitaires', /^(anvil|barrel|blast furnace|furnace|smoker|brewing stand|cartography table|cauldron|composter|enchanting table|grindstone|lectern|loom|smithing table|stonecutter|bookshelf|item frame|glow item frame|ender chest)$/],
-    ['redstone', /rail$|^(observer|piston|sticky piston|dispenser|dropper|hopper|daylight detector|redstone comparator|redstone repeater|redstone torch|tripwire hook|crafter|slime block)$/],
+    ['redstone', /rail$|^(observer|piston|sticky piston|dispenser|dropper|hopper|daylight detector|redstone comparator|redstone repeater|redstone torch|tripwire hook|crafter|slime block|target)$/],
     ['minerais', /^block of (iron|gold|copper|diamond|lapis lazuli|redstone|coal|amethyst|quartz|netherite)$|emerald|^lapis lazuli$|netherite (ingot|scrap)|ancient debris|amethyst|quartz|copper$|^waxed/],
     ['nether', /netherrack|nether bricks|magma|nether wart|warped wart|nylium|blaze rod|soul sand|soul soil/],
     ['end', /end stone|purpur|ender|chorus/],
