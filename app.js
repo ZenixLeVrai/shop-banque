@@ -546,7 +546,7 @@
     filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount,
     period: el => { UI.period = +el.dataset.d; render(); }, bucket: el => { UI.bucket = el.dataset.b; render(); },
     pg: el => { UI.page += +el.dataset.d; searchRows(); },
-    'copy-order': () => { const L = RES.filter(r => r.status === 'order' || r.status === 'watch').sort((a, b) => RANK[a.status] - RANK[b.status]); copy('À commander :\n' + L.filter(r => r.rest > 0).map(r => `- ${r.name} : ${fmt(r.restStacks)} stacks (${fmt(r.rest)} unités)`).join('\n')); },
+    'copy-order': () => { const L = RES.filter(r => (r.status === 'order' || r.status === 'watch') && r.rest > 0).sort((a, b) => RANK[a.status] - RANK[b.status]); if (!L.length) return toast('Rien à commander pour le moment.'); copy('Hi, would like to order :\n' + L.map(r => { const d = Math.max(1, Math.round(r.rest / (C.DUB * r.stack))); return `- ${d} dub${d > 1 ? 's' : ''} of ${r.name.toLowerCase()}`; }).join('\n')); },
     'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n')); },
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
     'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
