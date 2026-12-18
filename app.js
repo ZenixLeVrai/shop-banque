@@ -76,7 +76,7 @@
       const j = await r.json(); if (j.error) throw new Error(j.error === 'code' ? 'Code incorrect' : j.error);
       const have = new Set(EV.map(x => x.id)); let add = 0;
       for (const x of j.events || []) if (!have.has(x.id)) { EV.push(x); have.add(x.id); add++; }
-      syncState = { ok: true, msg: '' };
+      syncState = { ok: true, msg: '' }; LASTSYNC = Date.now(); updateFoot();
       if (add) { persistEv(); rebuild(); save(); recompute(); softRender(); }
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; }
     finally { pulling = false; }
@@ -86,6 +86,16 @@
     if (!force && SY.who) return;
     modal(`<h2>👋 Bienvenue !</h2><p class="muted">Comment tu t'appelles ? Ton nom s'affichera à côté de ce que tu fais (comptages, commandes…) pour que les autres s'y retrouvent.</p><input class="field" id="nm" maxlength="30" placeholder="Ton prénom ou pseudo" value="${e(SY.who)}" style="margin-top:14px"><div class="dlg-foot"><button type="button" class="btn primary big" data-act="set-name">C'est parti</button></div>`);
     setTimeout(() => { const i = $('#nm'); if (i) { i.focus(); i.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ACT['set-name'](); } }; } }, 50);
+  }
+  let LASTSYNC = 0;
+  const hhmm = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  function updateFoot() {
+    const f = $('#side-foot'), sl = $('#sync-line'); if (!f) return;
+    let h = LOGS.length ? `${fmt(LOGS.length)} transactions<br>jusqu'au ${dShort(LAST)} à ${hhmm(LAST)}` : 'Aucune donnée chargée';
+    if (LASTSYNC) h += `<br>🔄 Actualisé à ${hhmm(LASTSYNC)}`;
+    if (syncOn()) h += '<br>' + (syncState.ok === false ? '⚠️ Partage : ' + e(syncState.msg) : '👥 Partagé avec l\'équipe') + '<br>👤 ' + e(SY.who || '?') + ' · <a href="#" data-act="rename" style="text-decoration:underline">changer</a>';
+    f.innerHTML = h;
+    if (sl) sl.innerHTML = (LOGS.length ? `Données jusqu'au ${dShort(LAST)} à ${hhmm(LAST)}` : 'Aucune donnée') + (LASTSYNC ? ` · 🔄 ${hhmm(LASTSYNC)}` : '') + (syncOn() ? (syncState.ok === false ? ' · ⚠️ partage' : ' · 👥') : '');
   }
   function softRender() { if (busy()) { const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
 
@@ -186,7 +196,7 @@
     if (!RES.length) return hero();
     const c = counts();
     return `<div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
-      <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th>Remplissage</th><th class="num">Seuil (stacks)</th><th class="num">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
+      <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th class="hm">Remplissage</th><th class="num hm">Seuil (stacks)</th><th class="num hm">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
   };
   function stockRows() {
     let L = RES.filter(r => (UI.filter === 'all' || r.status === UI.filter || (UI.filter === 'recount' && r.status === 'nodate')) && (!UI.q || r.name.toLowerCase().includes(UI.q.toLowerCase())));
@@ -195,8 +205,8 @@
       : (a, b) => RANK[a.status] - RANK[b.status] || (a.fill || 0) - (b.fill || 0) || a.name.localeCompare(b.name));
     $('#stock-body').innerHTML = L.length ? L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}${r.pending ? ' · <b>+' + fmt(r.pending) + ' en commande</b>' : ''}</span></td>
       <td class="num">${r.stock == null ? '—' : fmt(r.stock)}</td><td class="num">${r.stacks == null ? '—' : nf1.format(r.stacks)}</td>
-      <td>${r.fill == null ? '' : `<div class="bar ${r.status}"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div>`}</td>
-      <td class="num">${fmt(r.thrStacks)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
+      <td class="hm">${r.fill == null ? '' : `<div class="bar ${r.status}"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div>`}</td>
+      <td class="num hm">${fmt(r.thrStacks)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num hm">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
       : `<tr><td colspan="7" class="empty">Aucun bloc ne correspond.</td></tr>`;
   }
   P.stock.after = () => { $('#sort').value = UI.sort; stockRows(); $('#q').oninput = ev => { UI.q = ev.target.value; stockRows(); }; $('#sort').onchange = ev => { UI.sort = ev.target.value; stockRows(); }; };
@@ -206,19 +216,19 @@
     return `<div class="callout">📝 <b>Comment faire ?</b> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</div>
     <div class="card mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
     <p class="hint mt">Astuce : la date compte ! Seules les ventes et achats <i>après</i> cette date seront retirés / ajoutés au stock.</p>
-    <div class="scroll"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>`;
+    <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>`;
   };
   function invRows() {
     const q = val('iq').toLowerCase(), only = $('#only').checked; UI.scount = only;
     const keep = {}; $$('#inv-body tr').forEach(tr => { const g = x => $('[data-' + x + ']', tr).value; if (g('u') !== '' || g('t') !== '' || g('p') !== '' || g('l') !== '' || g('x') !== '') keep[tr.dataset.n] = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') }; });
     const L = RES.filter(r => (!q || r.name.toLowerCase().includes(q)) && (!only || r.status === 'todo' || keep[r.name]));
     $('#inv-body').innerHTML = L.map(r => { const b = S.blocks[r.name] || {}, k = keep[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"><td><span class="name" data-edit="${e(r.name)}">${e(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
-      <td class="num">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
-      <td><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
-      <td><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
-      <td><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:92px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:92px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
-      <td><input type="number" min="0" step="1" class="num-in" data-u value="${e(k.u)}"></td>
-      <td><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; }).join('') || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
+      <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
+      <td data-label="Lot de vente (unités)"><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
+      <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
+      <td data-label="Tonneau (stacks + unités en vrac)"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:92px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:92px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
+      <td data-label="Total unités"><input type="number" min="0" step="1" class="num-in" data-u value="${e(k.u)}"></td>
+      <td data-label="Seuil (stacks)"><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; }).join('') || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
   }
   P.inventaire.after = () => {
     invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows;
@@ -514,8 +524,7 @@
     $('#title').textContent = TITLES[pg][0]; $('#subtitle').textContent = TITLES[pg][1]; document.title = TITLES[pg][0] + ' — Banque de France';
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === pg));
     const nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order;
-    $('#side-foot').innerHTML = LOGS.length ? `${fmt(LOGS.length)} transactions<br>jusqu'au ${dShort(LAST)}` : 'Aucune donnée chargée';
-    if (syncOn()) $('#side-foot').innerHTML += '<br>' + (syncState.ok === false ? '⚠️ Partage : ' + e(syncState.msg) : '👥 Partagé avec l\'équipe') + '<br>👤 ' + e(SY.who || '?') + ' · <a href="#" data-act="rename" style="text-decoration:underline">changer</a>';
+    updateFoot();
     const stale = LOGS.length && Date.now() - LAST > 2 * DAY;
     $('#banner').innerHTML = stale ? `<div class="callout warn" style="margin-bottom:18px">⏳ Les données s'arrêtent le <b>${dFmt(LAST)}</b>. Va dans <a href="#/reglages"><u>Réglages</u></a> pour les actualiser.</div>` : '';
     $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after();
@@ -576,7 +585,7 @@
       if (r.ok) { const t = await r.text(); if (t.length > 50 && t.length !== S.meta.len) await ingest(t, 'data/logs.csv'); }
     } catch (_) { }
     /* actualisation automatique depuis le lien Google Sheets publié (au démarrage, puis toutes les 10 min) */
-    const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)', true); } catch (_) { } };
+    const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; LASTSYNC = Date.now(); updateFoot(); const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)', true); } catch (_) { } };
     refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(() => { if (!document.hidden) pull(); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); refresh(); } });
   })();
