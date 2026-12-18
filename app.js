@@ -540,7 +540,8 @@
     } catch (_) { }
     /* actualisation automatique depuis le lien Google Sheets publié (au démarrage, puis toutes les 10 min) */
     const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)', true); } catch (_) { } };
-    refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(pull, 30 * 1000);
+    refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(() => { if (!document.hidden) pull(); }, 5 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); refresh(); } });
   })();
   window.__app = { get S() { return S; }, ingest, demoCSV, pull, get EV() { return EV; } };
 })();
