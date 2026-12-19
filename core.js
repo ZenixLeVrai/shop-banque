@@ -17,12 +17,21 @@
     const n = Number(t);
     return isFinite(n) ? n : 0;
   }
+  /* Les dates du Sheet sont à l'heure de Paris (écrites par le script Python) : on les lit comme telles, quel que soit le fuseau de l'appareil */
+  const dstCache = {};
+  function lastSunday(y, m) { const d = new Date(Date.UTC(y, m + 1, 0)); return d.getUTCDate() - d.getUTCDay(); }
+  function dstRange(y) { return dstCache[y] || (dstCache[y] = [Date.UTC(y, 2, lastSunday(y, 2), 1), Date.UTC(y, 9, lastSunday(y, 9), 1)]); }
+  function parisToEpoch(y, mo, d, h, mi, sec) {
+    const u1 = Date.UTC(y, mo, d, h, mi, sec) - 3600000, rg = dstRange(y);
+    return (u1 >= rg[0] && u1 < rg[1]) ? u1 - 3600000 : u1;
+  }
   function parseDate(s) {
     s = String(s || '').trim();
     let m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
-    if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
-    m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T,]+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
-    if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    if (m) return parisToEpoch(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+    m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) { let d = +m[1], mo = +m[2]; if (mo > 12 && d <= 12) { const x = d; d = mo; mo = x; } /* mm/dd/yyyy (Sheet en anglais) */
+      return parisToEpoch(+m[3], mo - 1, d, +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)); }
     const t = Date.parse(s);
     return isNaN(t) ? 0 : t;
   }
@@ -214,22 +223,26 @@
   /* ---------- Partage : l'état (comptages, réappros, commandes) se reconstruit à partir d'un journal d'événements ---------- */
   function reduceEvents(events) {
     const ev = events.slice().sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const R = { settings: {}, blocks: {}, extra: [], refills: [], orders: [] };
+    const R = { settings: {}, blocks: Object.create(null), extra: [], refills: [], orders: [] };
     const cst = v => (v == null || v === '' || isNaN(Number(v))) ? null : Math.max(0, Number(v));
     const ord = id => R.orders.find(x => x.id === id);
     for (const e of ev) {
       const d = e.d || {}, who = e.who || '';
       switch (e.type) {
-        case 'block': { const b = R.blocks[d.n] = R.blocks[d.n] || {}; for (const k of ['count', 'countT', 'threshold', 'stack', 'lot']) if (k in d) { if (d[k] === null) delete b[k]; else b[k] = Number(d[k]); } if ('cat' in d) { if (d.cat === null) delete b.cat; else b.cat = String(d.cat); } break; }
-        case 'refill': if (!R.refills.some(r => r.id === d.id)) R.refills.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), note: d.note || '', cost: cst(d.cost), who }); break;
+        case 'block': { if (typeof d.n !== 'string' || !d.n) break; const b = R.blocks[d.n] = R.blocks[d.n] || {};
+          for (const k of ['count', 'countT', 'threshold', 'stack', 'lot']) if (k in d) { if (d[k] === null) delete b[k]; else { const v = Number(d[k]); if (isFinite(v) && v >= (k === 'stack' || k === 'lot' ? 1 : 0)) b[k] = v; } }
+          if ('cat' in d) { if (d.cat === null) delete b.cat; else if (CATS.some(c => c.id === d.cat)) b.cat = d.cat; } break; }
+        case 'refill': if (d.id && typeof d.bloc === 'string' && d.bloc && Number(d.q) > 0 && !R.refills.some(r => r.id === d.id)) R.refills.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), note: d.note || '', cost: cst(d.cost), who }); break;
         case 'refill_del': { const i = R.refills.findIndex(r => r.id === d.id); if (i >= 0) { const r = R.refills[i]; R.refills.splice(i, 1); if (r.orderId) { const o = ord(r.orderId); if (o) o.rt = 0; } } break; }
-        case 'order': if (!ord(d.id)) R.orders.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), fo: d.fo || '', note: d.note || '', cost: cst(d.cost), rt: 0, who }); break;
+        case 'order': if (d.id && typeof d.bloc === 'string' && d.bloc && Number(d.q) > 0 && !ord(d.id)) R.orders.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), fo: d.fo || '', note: d.note || '', cost: cst(d.cost), rt: 0, who }); break;
         case 'order_recv': { const o = ord(d.id); if (o && !o.rt) { o.rt = d.rt || e.ts; o.rwho = who; if (d.cost != null) o.cost = cst(d.cost); R.refills.push({ id: d.rid, t: o.rt, bloc: o.bloc, q: o.q, note: 'Commande reçue' + (o.fo ? ' (' + o.fo + ')' : ''), cost: o.cost, orderId: o.id, who }); } break; }
         case 'order_undo': { const o = ord(d.id); if (o) { o.rt = 0; R.refills = R.refills.filter(r => r.orderId !== o.id); } break; }
         case 'order_del': R.orders = R.orders.filter(x => x.id !== d.id); R.refills = R.refills.filter(r => r.orderId !== d.id); break;
         case 'cost': { const v = cst(d.cost), r = R.refills.find(x => x.id === d.id), o = ord(r && r.orderId ? r.orderId : d.id); if (r) r.cost = v; if (o) { o.cost = v; R.refills.forEach(x => { if (x.orderId === o.id) x.cost = v; }); } break; }
-        case 'extra': if (!R.extra.includes(d.n)) R.extra.push(d.n); break;
-        case 'settings': Object.assign(R.settings, d); break;
+        case 'extra': if (typeof d.n === 'string' && d.n && d.n.length < 100 && !R.extra.includes(d.n)) R.extra.push(d.n); break;
+        case 'settings': { if (Array.isArray(d.catOrder)) R.settings.catOrder = d.catOrder.filter(x => typeof x === 'string').slice(0, 40);
+          const ms = Number(d.maxStacks); if (ms >= 1 && ms <= 1000) R.settings.maxStacks = Math.round(ms);
+          const cd = Number(d.coverDays); if (cd >= 1 && cd <= 365) R.settings.coverDays = Math.round(cd); break; }
       }
     }
     return R;

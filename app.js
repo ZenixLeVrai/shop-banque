@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-19-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-19-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -29,7 +29,7 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) { toast('⚠️ Impossible de sauvegarder dans le navigateur.'); } }
 
   const IDB = {
-    open() { return new Promise((ok, ko) => { if (!window.indexedDB) return ko(); const r = indexedDB.open('shopsite', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(); }); },
+    open() { return this.p || (this.p = new Promise((ok, ko) => { if (!window.indexedDB) return ko(); const r = indexedDB.open('shopsite', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { r.result.onclose = r.result.onversionchange = () => { this.p = null; }; ok(r.result); }; r.onerror = () => ko(); }).catch(x => { this.p = null; throw x; })); },
     async get(k) { try { const db = await this.open(); return await new Promise(ok => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ok(undefined); }); } catch (_) { return undefined; } },
     async set(k, v) { try { const db = await this.open(); return await new Promise(ok => { const t = db.transaction('kv', 'readwrite'); k === null ? t.objectStore('kv').clear() : t.objectStore('kv').put(v, k); t.oncomplete = () => ok(true); t.onerror = () => ok(false); }); } catch (_) { return false; } }
   };
@@ -73,7 +73,7 @@
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; return false; }
   }
   /* Nouvelles lignes de logs lues en direct dans le Google Sheet (via le script de partage) : pas besoin d'attendre le CSV publié */
-  let idbT = 0;
+  let idbT = 0, scriptLogs = false, lastCsv = 0;
   const idbNow = () => { if (idbT) { clearTimeout(idbT); idbT = 0; } return IDB.set('logs2', { raw: S.meta.raw, logs: LOGS }); };
   const idbSoon = () => { if (idbT) return; idbT = setTimeout(() => { idbT = 0; idbNow(); }, 15000); };
   function addLogRows(lg, since) {
@@ -97,7 +97,7 @@
       const have = new Set(EV.map(x => x.id)); let add = 0;
       for (const x of j.events || []) if (!have.has(x.id)) { EV.push(x); have.add(x.id); add++; }
       syncState = { ok: true, msg: '' }; LASTSYNC = Date.now(); updateFoot();
-      if (since != null && j.logs) addLogRows(j.logs, since);
+      if (since != null && j.logs) { scriptLogs = true; addLogRows(j.logs, since); }
       if (add) { persistEv(); rebuild(); save(); recompute(); softRender(); }
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; }
     finally { pulling = false; }
@@ -122,20 +122,23 @@
   function softRender() { if (busy()) { const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
 
   /* ---------- Données calculées ---------- */
-  let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map();
+  let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map(), LK = '', LKL = null, STA = {};
   function recompute() {
-    BYB = C.groupByBlock(LOGS); LAST = LOGS.length ? LOGS[LOGS.length - 1].t : Date.now();
+    const lk = LOGS.length + '|' + (LOGS.length ? LOGS[LOGS.length - 1].id + '|' + LOGS[0].id : '');
+    if (lk !== LK || LOGS !== LKL) { LK = lk; LKL = LOGS; BYB = C.groupByBlock(LOGS); ALL = null; STA = {}; }
+    LAST = LOGS.length ? LOGS[LOGS.length - 1].t : Date.now();
     const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)]);
     RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST));
     PEND = new Map(); S.orders.forEach(o => { if (!o.rt) PEND.set(o.bloc, (PEND.get(o.bloc) || 0) + o.q); });
     RES.forEach(r => { r.cat = (S.blocks[r.name] || {}).cat || C.catOf(r.name); r.pending = PEND.get(r.name) || 0; r.rest = Math.max(0, r.toOrderUnits - r.pending); r.restStacks = Math.ceil(r.rest / r.stack); });
-    ALL = LOGS.length ? C.analyze(LOGS) : null;
+    if (!ALL && LOGS.length) ALL = C.analyze(LOGS);
   }
   const resOf = n => RES.find(r => r.name === n);
   const catOrder = () => { const base = C.CATS.map(c => c.id), o = (S.settings.catOrder || []).filter(id => base.includes(id)); return o.concat(base.filter(id => !o.includes(id))); };
   const catInfo = id => C.CATS.find(c => c.id === id) || C.CATS[C.CATS.length - 1];
   const catLabel = id => catInfo(id).emoji + ' ' + catInfo(id).label;
-  const byCat = (a, b) => catOrder().indexOf(a.cat) - catOrder().indexOf(b.cat) || a.name.localeCompare(b.name);
+  const byCat = (a, b) => { if (!CO || CO.s !== S.settings.catOrder) CO = { s: S.settings.catOrder, m: new Map(catOrder().map((id, i) => [id, i])) }; return CO.m.get(a.cat) - CO.m.get(b.cat) || a.name.localeCompare(b.name); };
+  let CO = null;
   const counts = () => { const c = { order: 0, watch: 0, ok: 0, recount: 0, nodate: 0, todo: 0 }; RES.forEach(r => c[r.status]++); return c; };
   const LBL = { order: 'À commander', watch: 'À surveiller', ok: 'OK', recount: 'À recompter', nodate: 'Date manquante', todo: 'Pas encore compté' };
   const tag = s => `<span class="tag ${s}">${LBL[s]}</span>`;
@@ -143,10 +146,10 @@
   async function ingest(text, source, auto) {
     const r = C.parseLogs(text);
     if (r.error) { if (!auto) toast('❌ ' + r.error); return false; }
-    if (!r.logs.length) { toast('❌ Aucune ligne valide trouvée dans ce fichier.'); return false; }
+    if (!r.logs.length) { if (!auto) toast('❌ Aucune ligne valide trouvée dans ce fichier.'); return false; }
     if (auto && S.meta && S.meta.raw > r.raw) return false; // le script Google a déjà des lignes plus récentes que le CSV publié
     LOGS = r.logs;
-    S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped, raw: r.raw };
+    S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped, raw: source === 'demo' ? null : r.raw };
     save(); const ok = await idbNow();
     recompute(); auto ? softRender() : render();
     if (!auto) toast(`✅ ${fmt(LOGS.length)} transactions chargées` + (ok ? '' : ' (non gardées en mémoire du navigateur)'));
@@ -188,7 +191,7 @@
   };
   let cur = 'accueil';
   const hero = () => `<div class="hero" id="drop"><h2>📥 Charge tes données pour commencer</h2>
-    <p>Dépose ici le fichier <b>logs.csv</b> (l'onglet « Logs » de ton Google Sheet, exporté en CSV). Rien n'est envoyé sur Internet : tout reste sur ton ordinateur.</p>
+    <p>Dépose ici le fichier <b>logs.csv</b> (l'onglet « Logs » de ton Google Sheet, exporté en CSV). Le fichier est lu uniquement dans ton navigateur.</p>
     <div class="row" style="justify-content:center"><button class="btn primary big" data-act="pick">Choisir le fichier</button><button class="btn big" data-act="demo">Essayer avec des données d'exemple</button></div></div>`;
 
   const P = {};
@@ -242,17 +245,17 @@
   P.inventaire = () => {
     if (!RES.length) return hero();
     return `<details class="callout"><summary style="cursor:pointer"><b>📝 Comment faire ?</b> <span class="muted">(clique pour lire)</span></summary><p style="margin-top:8px"> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</p></details>
-    <div class="card mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
-    <p class="hint mt">Astuce : la date compte ! Seules les ventes et achats <i>après</i> cette date seront retirés / ajoutés au stock.</p>
+    <div class="card mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}" title="Vide ou inchangé = heure à laquelle tu as saisi chaque bloc"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
+    <p class="hint mt">Astuce : chaque bloc est daté à l'instant où tu le saisis (tu peux forcer une date ci-dessus). Seules les ventes et achats <i>après</i> ce moment sont retirés / ajoutés au stock.</p>
     <div class="pills" id="icats" style="margin-bottom:12px"><button class="pill ${UI.icat === 'all' ? 'on' : ''}" data-act="icat" data-c="all">Tous</button>${catOrder().filter(id => RES.some(r => r.cat === id)).map(id => `<button class="pill ${UI.icat === id ? 'on' : ''}" data-act="icat" data-c="${id}">${catLabel(id)} (${RES.filter(r => r.cat === id).length})</button>`).join('')}</div>
     <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>`;
   };
   let INV = {};
   function snapInv() {
     $$('#inv-body tr[data-n]').forEach(tr => { const n = tr.dataset.n, g = x => $('[data-' + x + ']', tr).value, v = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') };
-      if (v.u !== '' || v.s !== '' || v.x !== '' || v.t !== '' || v.p !== '' || (v.l !== '' && Number(v.l) !== (S.blocks[n] || {}).lot)) INV[n] = v; else delete INV[n]; });
+      if (v.u !== '' || v.s !== '' || v.x !== '' || v.t !== '' || v.p !== '' || (v.l !== '' && Number(v.l) !== (S.blocks[n] || {}).lot)) { v.ts = (INV[n] && INV[n].ts) || +tr.dataset.ts || Date.now(); INV[n] = v; } else delete INV[n]; });
   }
-  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
+  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"${k.ts ? ' data-ts="' + k.ts + '"' : ''}><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
       <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
       <td data-label="Lot de vente (unités)"><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
       <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
@@ -271,20 +274,21 @@
     $('#inv-body').innerHTML = html || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
   }
   P.inventaire.after = () => {
-    invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows;
+    invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows; $('#ct').oninput = () => { $('#ct').dataset.m = '1'; };
     $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.n) return; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
+      if (!tr.dataset.ts) tr.dataset.ts = Date.now();
       if (ev.target.hasAttribute('data-u') || ev.target.hasAttribute('data-t')) return;
-      const lot = Number(g('l').value) || k, p = g('p').value, s = g('s').value, x = g('x').value;
+      if (!tr.dataset.ts) tr.dataset.ts = Date.now(); const lot = Number(g('l').value) || k, p = g('p').value, s = g('s').value, x = g('x').value;
       g('u').value = (p === '' && s === '' && x === '') ? '' : String(Math.round((Number(p) || 0) * lot + (Number(s) || 0) * k + (Number(x) || 0))); };
   };
   function saveCount() {
-    const T = new Date(val('ct')).getTime(); if (!T) return toast('❌ Choisis une date de comptage.');
+    const manual = $('#ct').dataset.m === '1', T0 = new Date(val('ct')).getTime(); if (manual && !T0) return toast('❌ Choisis une date de comptage.');
     snapInv(); let n = 0;
     for (const name of Object.keys(INV)) {
       const v = INV[name], d = { n: name }; let ch = false;
       if (v.l !== '' && Number(v.l) !== (S.blocks[name] || {}).lot) { d.lot = Number(v.l); ch = true; }
-      if (v.u !== '') { d.count = Number(v.u); d.countT = T; n++; ch = true; }
-      if (v.t !== '') { d.threshold = Number(v.t); ch = true; }
+      if (v.u !== '' && Number(v.u) >= 0) { d.count = Number(v.u); d.countT = manual ? T0 : (v.ts || Date.now()); n++; ch = true; }
+      if (v.t !== '' && Number(v.t) >= 0) { d.threshold = Number(v.t); ch = true; }
       if (ch) emit('block', d);
     }
     INV = {}; commit(`✅ ${n} bloc(s) enregistré(s)`);
@@ -370,10 +374,11 @@
   const sumCost = arr => arr.reduce((s, x) => s + (x.cost || 0), 0);
   const periodFrom = () => UI.period ? LAST - UI.period * DAY : 0;
   const restockIn = from => { let cost = 0, n = 0, miss = 0; S.refills.forEach(r => { if (r.t >= from) { n++; if (r.cost == null) miss++; else cost += r.cost; } }); return { cost, n, miss }; };
-  const periodLogs = () => UI.period ? LOGS.filter(l => l.t > LAST - UI.period * DAY) : LOGS;
+  const periodLogs = () => UI.period ? (STA.pl && STA.pk === UI.period ? STA.pl : (STA.pk = UI.period, STA.pa = null, STA.pl = LOGS.filter(l => l.t > LAST - UI.period * DAY))) : LOGS;
+  const analyzeP = () => { if (!UI.period) return ALL || C.analyze(LOGS); periodLogs(); return STA.pa || (STA.pa = C.analyze(STA.pl)); };
   P.stats = () => {
     if (!LOGS.length) return hero();
-    const L = periodLogs(), A = C.analyze(L), R = restockIn(periodFrom()), net = A.sales - A.buys - R.cost;
+    const L = periodLogs(), A = analyzeP(), R = restockIn(periodFrom()), net = A.sales - A.buys - R.cost;
     const kp = (cl, t, v, s) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`;
     return `<div class="row"><div class="pills">${PER.map(([d, l]) => `<button class="pill ${UI.period === d ? 'on' : ''}" data-act="period" data-d="${d}">${l}</button>`).join('')}</div><span class="sp"></span><span class="muted">Du ${dShort(A.first)} au ${dShort(A.last)}</span></div>
     <div class="grid g6 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats aux joueurs', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp('orange', 'Réappros', gold(R.cost), R.n ? fmt(R.n) + ' réappro(s)' + (R.miss ? ' · ' + R.miss + ' sans coût' : '') : 'aucun noté')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats − réappros')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
@@ -399,7 +404,7 @@
     return h + '</div>';
   }
   P.stats.after = () => {
-    if (!LOGS.length) return; const A = C.analyze(periodLogs());
+    if (!LOGS.length) return; const A = analyzeP();
     { const RD = new Map(), from = periodFrom(); S.refills.forEach(f => { if (f.cost && f.t >= from) { const k = C.dayKey(f.t); RD.set(k, (RD.get(k) || 0) + f.cost); } });
       const ks = Array.from(new Set(A.dayList.map(d => d.k).concat(Array.from(RD.keys())))).sort(), dd = k => A.days.get(k) || { v: 0, a: 0 }; let cum = 0;
       mk('c-day', 'line', { labels: ks.map(k => k.slice(5)), datasets: [{ label: 'Ventes', data: ks.map(k => Math.round(dd(k).v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: ks.map(k => Math.round(dd(k).a)), borderColor: O, tension: .3, pointRadius: 0 }, { label: 'Réappros', data: ks.map(k => Math.round(RD.get(k) || 0)), borderColor: '#d64545', tension: .3, pointRadius: 0 }] }, { unit: ' g' });
@@ -533,7 +538,7 @@
   const PS = 50;
   P.recherche = () => !LOGS.length ? hero() : `<div class="card"><div class="row"><input class="search" id="sq" placeholder="🔎 Joueur ou bloc…" value="${e(UI.sq)}"><select id="st"><option value="all">Ventes et achats</option><option value="V">Ventes seulement</option><option value="A">Achats seulement</option></select><label>du <input type="date" id="sf" value="${UI.from}"></label><label>au <input type="date" id="sto" value="${UI.to}"></label></div><div id="sres" class="mt"></div></div>`;
   function searchRows() {
-    const q = nz(UI.sq), f = UI.from ? new Date(UI.from).getTime() : 0, t = UI.to ? new Date(UI.to).getTime() + DAY : Infinity;
+    const q = nz(UI.sq), f = UI.from ? new Date(UI.from + 'T00:00:00').getTime() : 0, t = UI.to ? new Date(UI.to + 'T00:00:00').getTime() + DAY : Infinity;
     const L = []; for (let i = LOGS.length - 1; i >= 0; i--) { const l = LOGS[i]; if (l.t < f) break; if (l.t >= t) continue; if (UI.st !== 'all' && l.ty !== UI.st) continue; if (q && !nm(l.b).includes(q) && !nz(l.p).includes(q)) continue; L.push(l); }
     const pages = Math.max(1, Math.ceil(L.length / PS)); UI.page = Math.min(UI.page, pages - 1);
     const sum = L.reduce((s, l) => s + l.g, 0);
@@ -578,7 +583,8 @@
   }
   function saveBlock(name) {
     const d = { n: name }, set = (k, v) => { d[k] = v === '' ? null : Number(v); };
-    set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); if (val('m-c') !== '') d.countT = new Date(val('m-t')).getTime();
+    set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); if (val('m-c') !== '') d.countT = new Date(val('m-t')).getTime() || Date.now();
+    for (const k of ['count', 'threshold']) if (d[k] != null && !(d[k] >= 0)) d[k] = null; if (d.stack != null && !(d.stack >= 1)) d.stack = null;
     d.cat = val('m-cat') || null; emit('block', d); commit('✅ Enregistré');
   }
 
@@ -624,7 +630,7 @@
     'add-order': () => { const r = resOf(val('ob')), k = val('ou') === 's' ? (r ? r.stack : 64) : 1; addOrder(val('ob'), Number(val('oq')) * k, val('of'), val('on')); },
     'quick-order': el => addOrder(el.dataset.n, +el.dataset.q, '', ''),
     'order-recv': el => recvOrder(el.dataset.id), 'order-undo': el => undoOrder(el.dataset.id),
-    'order-del': el => { if (!confirm('Supprimer cette commande ?')) return; emit('order_del', { id: el.dataset.id }); commit(); }, pick: () => pickFile((t, n) => ingest(t, 'fichier ' + n)), demo: () => ingest(demoCSV(), 'données d\'exemple'),
+    'order-del': el => { if (!confirm('Supprimer cette commande ?')) return; emit('order_del', { id: el.dataset.id }); commit(); }, pick: () => pickFile((t, n) => ingest(t, 'fichier ' + n)), demo: () => { if (LOGS.length && !confirm('Remplacer tes vraies données par des données d\'exemple ? (les vraies reviendront toutes seules à la prochaine actualisation)')) return; ingest(demoCSV(), 'demo'); },
     goto: el => { UI.filter = el.dataset.f; },
     filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount,
     period: el => { UI.period = +el.dataset.d; render(); }, bucket: el => { UI.bucket = el.dataset.b; render(); },
@@ -668,9 +674,8 @@
       if (r.ok) { const t = await r.text(); if (t.length > 50 && t.length !== S.meta.len) await ingest(t, 'data/logs.csv'); }
     } catch (_) { }
     /* actualisation automatique depuis le lien Google Sheets publié (au démarrage, puis toutes les 10 min) */
-    let lastLen = S.meta && S.meta.len;
-    const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; LASTSYNC = Date.now(); updateFoot(); const t = await r.text(); if (t.length !== lastLen) { lastLen = t.length; await ingest(t, 'lien Google Sheets (auto)', true); } } catch (_) { } };
-    refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(() => { if (!document.hidden) pull(); }, 5 * 1000);
+        const refresh = async () => { if (document.hidden) return; if (scriptLogs && LOGS.length && S.meta.raw != null && Date.now() - lastCsv < 30 * 60 * 1000) return; lastCsv = Date.now(); const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; LASTSYNC = Date.now(); updateFoot(); const t = await r.text(); if (t.length !== (S.meta && S.meta.len)) { await ingest(t, 'lien Google Sheets (auto)', true); } } catch (_) { } };
+    pull().then(refresh); setInterval(refresh, 30 * 1000); setInterval(() => { if (!document.hidden) pull(); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => { if (document.hidden) { if (idbT) idbNow(); } else { pull(); refresh(); checkVersion(); } });
     window.addEventListener('pagehide', () => { if (idbT) idbNow(); });
     /* Mise à jour automatique : si une nouvelle version du site est en ligne, la page se recharge toute seule */
