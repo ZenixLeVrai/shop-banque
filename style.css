@@ -160,3 +160,4 @@ dialog.wide{max-width:980px}
 @media(max-width:820px){.stackm tr.cat-row{display:block;padding:0}.stackm tr.cat-row td{display:block;padding:10px 12px}.stackm tr.cat-row td::before{content:none}}
 
 .cost-in{width:96px}
+.fr{color:var(--muted);font-weight:400;font-size:.92em}
