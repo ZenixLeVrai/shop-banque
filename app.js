@@ -71,15 +71,31 @@
       evs.forEach(x => OUT.delete(x.id)); persistEv(); return true;
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; return false; }
   }
+  /* Nouvelles lignes de logs lues en direct dans le Google Sheet (via le script de partage) : pas besoin d'attendre le CSV publié */
+  let idbT = 0;
+  const idbSoon = () => { if (idbT) return; idbT = setTimeout(() => { idbT = 0; IDB.set('logs', LOGS); }, 30000); };
+  function addLogRows(lg, since) {
+    if (!LOGS.length || !lg || !lg.header || !lg.rows || !lg.rows.length || S.meta.raw !== since) return;
+    const csv = [lg.header].concat(lg.rows).map(r => r.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(',')).join('\n');
+    const r = C.parseLogs(csv); if (r.error) return;
+    S.meta.raw = since + lg.rows.length;
+    const have = new Set(); for (const l of LOGS) if (l.id) have.add(l.id);
+    const fresh = r.logs.filter(l => !l.id || !have.has(l.id));
+    if (!fresh.length) return;
+    LOGS = LOGS.concat(fresh).sort((a, b) => a.t - b.t); S.meta.count = LOGS.length; S.meta.loadedAt = Date.now(); S.meta.source = 'Google Sheets (direct)';
+    save(); idbSoon(); recompute(); softRender();
+  }
   async function pull() {
     if (!syncOn() || pulling) return; pulling = true;
     try {
       if (!(await flush())) return;
-      const r = await fetch(SY.url + (SY.url.includes('?') ? '&' : '?') + 'code=' + encodeURIComponent(SY.code), { cache: 'no-store' });
+      const since = LOGS.length && S.meta && S.meta.raw != null ? S.meta.raw : null;
+      const r = await fetch(SY.url + (SY.url.includes('?') ? '&' : '?') + 'code=' + encodeURIComponent(SY.code) + (since != null ? '&logs=1&since=' + since : ''), { cache: 'no-store' });
       const j = await r.json(); if (j.error) throw new Error(j.error === 'code' ? 'Code incorrect' : j.error);
       const have = new Set(EV.map(x => x.id)); let add = 0;
       for (const x of j.events || []) if (!have.has(x.id)) { EV.push(x); have.add(x.id); add++; }
       syncState = { ok: true, msg: '' }; LASTSYNC = Date.now(); updateFoot();
+      if (since != null && j.logs) addLogRows(j.logs, since);
       if (add) { persistEv(); rebuild(); save(); recompute(); softRender(); }
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; }
     finally { pulling = false; }
@@ -125,8 +141,9 @@
     const r = C.parseLogs(text);
     if (r.error) { if (!auto) toast('❌ ' + r.error); return false; }
     if (!r.logs.length) { toast('❌ Aucune ligne valide trouvée dans ce fichier.'); return false; }
+    if (auto && S.meta && S.meta.raw > r.raw) return false; // le script Google a déjà des lignes plus récentes que le CSV publié
     LOGS = r.logs;
-    S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped };
+    S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped, raw: r.raw };
     save(); const ok = await IDB.set('logs', LOGS);
     recompute(); auto ? softRender() : render();
     if (!auto) toast(`✅ ${fmt(LOGS.length)} transactions chargées` + (ok ? '' : ' (non gardées en mémoire du navigateur)'));
@@ -648,7 +665,8 @@
       if (r.ok) { const t = await r.text(); if (t.length > 50 && t.length !== S.meta.len) await ingest(t, 'data/logs.csv'); }
     } catch (_) { }
     /* actualisation automatique depuis le lien Google Sheets publié (au démarrage, puis toutes les 10 min) */
-    const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; LASTSYNC = Date.now(); updateFoot(); const t = await r.text(); if (t.length !== S.meta.len) await ingest(t, 'lien Google Sheets (auto)', true); } catch (_) { } };
+    let lastLen = S.meta && S.meta.len;
+    const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; LASTSYNC = Date.now(); updateFoot(); const t = await r.text(); if (t.length !== lastLen) { lastLen = t.length; await ingest(t, 'lien Google Sheets (auto)', true); } } catch (_) { } };
     refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(() => { if (!document.hidden) pull(); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); refresh(); } });
   })();

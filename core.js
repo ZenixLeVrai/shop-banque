@@ -70,7 +70,7 @@
       logs.push({ id, t, ty, b, q, p: iP >= 0 ? (c[iP] || '').trim() : '', pu, g: pu > 0 ? q * pu : to });
     }
     logs.sort((a, b) => a.t - b.t);
-    return { logs, skipped };
+    return { logs, skipped, raw: rows.slice(1).filter(c => c.some(x => String(x).trim() !== '')).length };
   }
   function groupByBlock(logs) {
     const m = new Map();
