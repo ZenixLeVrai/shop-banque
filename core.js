@@ -224,7 +224,7 @@
         case 'refill': if (!R.refills.some(r => r.id === d.id)) R.refills.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), note: d.note || '', cost: cst(d.cost), who }); break;
         case 'refill_del': { const i = R.refills.findIndex(r => r.id === d.id); if (i >= 0) { const r = R.refills[i]; R.refills.splice(i, 1); if (r.orderId) { const o = ord(r.orderId); if (o) o.rt = 0; } } break; }
         case 'order': if (!ord(d.id)) R.orders.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), fo: d.fo || '', note: d.note || '', cost: cst(d.cost), rt: 0, who }); break;
-        case 'order_recv': { const o = ord(d.id); if (o && !o.rt) { o.rt = d.rt || e.ts; o.rwho = who; R.refills.push({ id: d.rid, t: o.rt, bloc: o.bloc, q: o.q, note: 'Commande reçue' + (o.fo ? ' (' + o.fo + ')' : ''), cost: o.cost, orderId: o.id, who }); } break; }
+        case 'order_recv': { const o = ord(d.id); if (o && !o.rt) { o.rt = d.rt || e.ts; o.rwho = who; if (d.cost != null) o.cost = cst(d.cost); R.refills.push({ id: d.rid, t: o.rt, bloc: o.bloc, q: o.q, note: 'Commande reçue' + (o.fo ? ' (' + o.fo + ')' : ''), cost: o.cost, orderId: o.id, who }); } break; }
         case 'order_undo': { const o = ord(d.id); if (o) { o.rt = 0; R.refills = R.refills.filter(r => r.orderId !== o.id); } break; }
         case 'order_del': R.orders = R.orders.filter(x => x.id !== d.id); R.refills = R.refills.filter(r => r.orderId !== d.id); break;
         case 'cost': { const v = cst(d.cost), r = R.refills.find(x => x.id === d.id), o = ord(r && r.orderId ? r.orderId : d.id); if (r) r.cost = v; if (o) { o.cost = v; R.refills.forEach(x => { if (x.orderId === o.id) x.cost = v; }); } break; }
