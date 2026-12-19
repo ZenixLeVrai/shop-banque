@@ -3,6 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
+  const BUILD = '2026-12-19-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -73,7 +74,8 @@
   }
   /* Nouvelles lignes de logs lues en direct dans le Google Sheet (via le script de partage) : pas besoin d'attendre le CSV publié */
   let idbT = 0;
-  const idbSoon = () => { if (idbT) return; idbT = setTimeout(() => { idbT = 0; IDB.set('logs', LOGS); }, 30000); };
+  const idbNow = () => { if (idbT) { clearTimeout(idbT); idbT = 0; } return IDB.set('logs2', { raw: S.meta.raw, logs: LOGS }); };
+  const idbSoon = () => { if (idbT) return; idbT = setTimeout(() => { idbT = 0; idbNow(); }, 15000); };
   function addLogRows(lg, since) {
     if (!LOGS.length || !lg || !lg.header || !lg.rows || !lg.rows.length || S.meta.raw !== since) return;
     const csv = [lg.header].concat(lg.rows).map(r => r.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(',')).join('\n');
@@ -113,6 +115,7 @@
     let h = LOGS.length ? `${fmt(LOGS.length)} transactions<br>jusqu'au ${dShort(LAST)} à ${hhmm(LAST)}` : 'Aucune donnée chargée';
     if (LASTSYNC) h += `<br>🔄 Actualisé à ${hhmm(LASTSYNC)}`;
     if (syncOn()) h += '<br>' + (syncState.ok === false ? '⚠️ Partage : ' + e(syncState.msg) : '👥 Partagé avec l\'équipe') + '<br>👤 ' + e(SY.who || '?') + ' · <a href="#" data-act="rename" style="text-decoration:underline">changer</a>';
+    h += `<br><span class="muted" style="font-size:11px">version ${BUILD}</span>`;
     f.innerHTML = h;
     if (sl) sl.innerHTML = (LOGS.length ? `Données jusqu'au ${dShort(LAST)} à ${hhmm(LAST)}` : 'Aucune donnée') + (LASTSYNC ? ` · 🔄 ${hhmm(LASTSYNC)}` : '') + (syncOn() ? (syncState.ok === false ? ' · ⚠️ partage' : ' · 👥') : '');
   }
@@ -144,7 +147,7 @@
     if (auto && S.meta && S.meta.raw > r.raw) return false; // le script Google a déjà des lignes plus récentes que le CSV publié
     LOGS = r.logs;
     S.meta = { count: LOGS.length, source, loadedAt: Date.now(), len: text.length, skipped: r.skipped, raw: r.raw };
-    save(); const ok = await IDB.set('logs', LOGS);
+    save(); const ok = await idbNow();
     recompute(); auto ? softRender() : render();
     if (!auto) toast(`✅ ${fmt(LOGS.length)} transactions chargées` + (ok ? '' : ' (non gardées en mémoire du navigateur)'));
     return true;
@@ -658,7 +661,7 @@
 
   /* ---------- Démarrage ---------- */
   (async function start() {
-    const saved = await IDB.get('logs'); if (saved && saved.length) LOGS = saved;
+    { const s2 = await IDB.get('logs2'); if (s2 && s2.logs && s2.logs.length) { LOGS = s2.logs; S.meta.raw = s2.raw; } else { const saved = await IDB.get('logs'); if (saved && saved.length) { LOGS = saved; delete S.meta.raw; S.meta.len = 0; } } }
     recompute(); route(); askName();
     try { /* chargement automatique de data/logs.csv s'il existe (nécessite le lanceur) */
       const r = await fetch('data/logs.csv', { cache: 'no-store' });
@@ -668,7 +671,22 @@
     let lastLen = S.meta && S.meta.len;
     const refresh = async () => { if (document.hidden) return; const u = S.settings.csvUrl || DEFAULT_CSV; try { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) return; LASTSYNC = Date.now(); updateFoot(); const t = await r.text(); if (t.length !== lastLen) { lastLen = t.length; await ingest(t, 'lien Google Sheets (auto)', true); } } catch (_) { } };
     refresh(); setInterval(refresh, 30 * 1000); pull(); setInterval(() => { if (!document.hidden) pull(); }, 5 * 1000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); refresh(); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { if (idbT) idbNow(); } else { pull(); refresh(); checkVersion(); } });
+    window.addEventListener('pagehide', () => { if (idbT) idbNow(); });
+    /* Mise à jour automatique : si une nouvelle version du site est en ligne, la page se recharge toute seule */
+    let warned = false;
+    async function checkVersion() {
+      if (document.hidden) return;
+      try {
+        const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+        const j = await r.json(); if (!j.v || j.v === BUILD) return;
+        if (location.search.indexOf('v=' + encodeURIComponent(j.v)) >= 0) return; // déjà rechargé pour cette version : pas de boucle
+        if (busy()) { if (!warned) { warned = true; toast('🔄 Nouvelle version du site : la page se rechargera dès que tu auras fini de saisir.'); } return; }
+        if (idbT) await idbNow();
+        location.replace(location.pathname + '?v=' + encodeURIComponent(j.v) + location.hash);
+      } catch (_) { }
+    }
+    checkVersion(); setInterval(checkVersion, 60 * 1000);
   })();
   window.__app = { get S() { return S; }, ingest, demoCSV, pull, get EV() { return EV; } };
 })();
