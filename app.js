@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-19-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-19-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -170,6 +170,7 @@
   /* ---------- Graphiques ---------- */
   let CH = [];
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  if (window.Chart) { Chart.defaults.font.family = '"Schibsted Grotesk", system-ui, sans-serif'; Chart.defaults.color = '#59635d'; }
   function mk(id, type, data, o) {
     o = o || {}; if (typeof Chart === 'undefined') return; const el = document.getElementById(id); if (!el) return;
     const txt = css('--muted'), grid = css('--border'), pie = type === 'doughnut';
@@ -179,7 +180,7 @@
     CH.push(new Chart(el, { type, data, options: opt }));
   }
   const killCharts = () => { CH.forEach(c => { try { c.destroy(); } catch (_) { } }); CH = []; };
-  const G = '#2e9e5b', O = '#f29d1f', B = '#2d6edf', V = '#7a5af8';
+  const G = '#3f9a68', O = '#d98a1c', B = '#2f7f9e', V = '#8264c4';
 
   /* ---------- Pages ---------- */
   const UI = { filter: 'all', q: '', sort: 'urg', period: 30, scount: false, sq: '', st: 'all', from: '', to: '', page: 0, bucket: 'week', icat: 'all', cat: 'all' };
@@ -407,21 +408,21 @@
     if (!LOGS.length) return; const A = analyzeP();
     { const RD = new Map(), from = periodFrom(); S.refills.forEach(f => { if (f.cost && f.t >= from) { const k = C.dayKey(f.t); RD.set(k, (RD.get(k) || 0) + f.cost); } });
       const ks = Array.from(new Set(A.dayList.map(d => d.k).concat(Array.from(RD.keys())))).sort(), dd = k => A.days.get(k) || { v: 0, a: 0 }; let cum = 0;
-      mk('c-day', 'line', { labels: ks.map(k => k.slice(5)), datasets: [{ label: 'Ventes', data: ks.map(k => Math.round(dd(k).v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: ks.map(k => Math.round(dd(k).a)), borderColor: O, tension: .3, pointRadius: 0 }, { label: 'Réappros', data: ks.map(k => Math.round(RD.get(k) || 0)), borderColor: '#d64545', tension: .3, pointRadius: 0 }] }, { unit: ' g' });
+      mk('c-day', 'line', { labels: ks.map(k => k.slice(5)), datasets: [{ label: 'Ventes', data: ks.map(k => Math.round(dd(k).v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: ks.map(k => Math.round(dd(k).a)), borderColor: O, tension: .3, pointRadius: 0 }, { label: 'Réappros', data: ks.map(k => Math.round(RD.get(k) || 0)), borderColor: '#c2432f', tension: .3, pointRadius: 0 }] }, { unit: ' g' });
       mk('c-net', 'line', { labels: ks.map(k => k.slice(5)), datasets: [{ label: 'Bénéfice cumulé', data: ks.map(k => Math.round(cum += dd(k).v - dd(k).a - (RD.get(k) || 0))), borderColor: G, backgroundColor: G + '33', fill: true, tension: .25, pointRadius: 0 }] }, { unit: ' g' }); }
     { const c = counts(), cnt = RES.filter(r => r.stock != null);
       if (cnt.length) {
-        mk('s-status', 'doughnut', { labels: ['À commander', 'À surveiller', 'OK', 'À recompter', 'Pas comptés'], datasets: [{ data: [c.order, c.watch, c.ok, c.recount + c.nodate, c.todo], backgroundColor: ['#d64545', O, G, V, '#8b95a8'], borderWidth: 0 }] });
+        mk('s-status', 'doughnut', { labels: ['À commander', 'À surveiller', 'OK', 'À recompter', 'Pas comptés'], datasets: [{ data: [c.order, c.watch, c.ok, c.recount + c.nodate, c.todo], backgroundColor: ['#c2432f', O, G, V, '#8b95a8'], borderWidth: 0 }] });
         const rk = RES.filter(r => r.daysLeft != null).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 12);
-        mk('s-risk', 'bar', { labels: rk.map(r => r.name), datasets: [{ label: 'Jours restants', data: rk.map(r => +r.daysLeft.toFixed(1)), backgroundColor: rk.map(r => r.status === 'order' ? '#d64545' : r.status === 'watch' ? O : G) }] }, { h: true, unit: ' j' });
+        mk('s-risk', 'bar', { labels: rk.map(r => r.name), datasets: [{ label: 'Jours restants', data: rk.map(r => +r.daysLeft.toFixed(1)), backgroundColor: rk.map(r => r.status === 'order' ? '#c2432f' : r.status === 'watch' ? O : G) }] }, { h: true, unit: ' j' });
         const H = stockHistory(60);
-        mk('s-hist', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Blocs sous le seuil', data: H.under, borderColor: '#d64545', backgroundColor: '#d6454533', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
+        mk('s-hist', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Blocs sous le seuil', data: H.under, borderColor: '#c2432f', backgroundColor: '#c2432f33', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
         mk('s-fill', 'line', { labels: H.keys.map(k => k.slice(5)), datasets: [{ label: 'Remplissage moyen', data: H.fill, borderColor: B, backgroundColor: B + '33', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' %' });
       } }
     { const cr = catRows(A); if (cr.length) {
       const sc = cr.filter(r => r.v > 0).sort((a, b) => b.v - a.v);
       mk('t-sales', 'bar', { labels: sc.map(r => catLabel(r.id)), datasets: [{ label: 'Ventes', data: sc.map(r => Math.round(r.v)), backgroundColor: G }] }, { h: true, unit: ' g' });
-      mk('t-state', 'bar', { labels: cr.map(r => catLabel(r.id)), datasets: [{ label: 'À commander', data: cr.map(r => r.order), backgroundColor: '#d64545' }, { label: 'À surveiller', data: cr.map(r => r.watch), backgroundColor: O }, { label: 'OK', data: cr.map(r => r.ok), backgroundColor: G }, { label: 'Pas comptés', data: cr.map(r => r.n - r.counted), backgroundColor: '#8b95a8' }] }, { h: true, stack: true });
+      mk('t-state', 'bar', { labels: cr.map(r => catLabel(r.id)), datasets: [{ label: 'À commander', data: cr.map(r => r.order), backgroundColor: '#c2432f' }, { label: 'À surveiller', data: cr.map(r => r.watch), backgroundColor: O }, { label: 'OK', data: cr.map(r => r.ok), backgroundColor: G }, { label: 'Pas comptés', data: cr.map(r => r.n - r.counted), backgroundColor: '#8b95a8' }] }, { h: true, stack: true });
     } }
     const W = C.bucketDays(A.dayList, UI.bucket);
     mk('c-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Ventes', data: W.map(w => Math.round(w.v)), backgroundColor: G }, { label: 'Achats', data: W.map(w => Math.round(w.a)), backgroundColor: O }] }, { unit: ' g' });
@@ -437,7 +438,7 @@
   const cc = (id, title, hint, cls) => `<div class="card"><h2>${title}</h2><p class="hint">${hint || '&nbsp;'}</p><div class="chart ${cls || ''}"><canvas id="${id}"></canvas></div></div>`;
   const players = () => ALL ? Array.from(ALL.players.values()) : [];
   const rankOf = (list, key, name) => list.slice().sort((a, b) => b[key] - a[key]).findIndex(x => x.name === name) + 1;
-  const PAL = [G, B, O, V, '#d64545', '#14b8a6', '#8b95a8'];
+  const PAL = [G, B, O, V, '#c2432f', '#1d6b58', '#8b95a8'];
   let PF = null;
   function goProfile(kind, name) { if (dlg.open) closeModal(); UI.pf = { kind, name }; UI.pfk = kind; if (location.hash === '#/profil') render(); else location.hash = '#/profil'; }
   function bucketLogs(ls, mode) {
@@ -521,7 +522,7 @@
         const ce = Array.from(cm.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10); mk('p-cat', 'bar', { labels: ce.map(x => catLabel(x[0])), datasets: [{ label: 'Dépensé', data: ce.map(x => Math.round(x[1])), backgroundColor: B }] }, { h: true, unit: ' g' }); }
       mk('p-share', 'doughnut', { labels: top.map(b => b.name).concat(rest ? ['Autres'] : []), datasets: [{ data: top.map(b => Math.round(b.v)).concat(rest ? [Math.round(rest)] : []), backgroundColor: PAL, borderWidth: 0 }] }, { unit: ' g' });
     } else {
-      { const r = resOf(PF.name), sr = r && stockSeries(r, 90); if (sr) mk('p-stock', 'line', { labels: sr.keys.map(k => k.slice(5)), datasets: [{ label: 'Stock', data: sr.vals, borderColor: B, backgroundColor: B + '33', fill: true, tension: .2, pointRadius: 1 }, { label: 'Seuil', data: sr.keys.map(() => r.thrUnits), borderColor: '#d64545', borderDash: [6, 4], pointRadius: 0, fill: false }] }, { unit: ' unités' }); }
+      { const r = resOf(PF.name), sr = r && stockSeries(r, 90); if (sr) mk('p-stock', 'line', { labels: sr.keys.map(k => k.slice(5)), datasets: [{ label: 'Stock', data: sr.vals, borderColor: B, backgroundColor: B + '33', fill: true, tension: .2, pointRadius: 1 }, { label: 'Seuil', data: sr.keys.map(() => r.thrUnits), borderColor: '#c2432f', borderDash: [6, 4], pointRadius: 0, fill: false }] }, { unit: ' unités' }); }
       const W = bucketLogs(ls, UI.bucket), d = new Map();
       for (const l of ls) { const k = C.dayKey(l.t); let x = d.get(k); if (!x) d.set(k, x = { sg: 0, sq: 0, bg: 0, bq: 0 }); if (l.ty === 'V') { x.sg += l.g; x.sq += l.q; } else { x.bg += l.g; x.bq += l.q; } }
       const days = Array.from(d.keys()).sort();
@@ -611,8 +612,11 @@
     updateFoot();
     const stale = LOGS.length && Date.now() - LAST > 2 * DAY;
     $('#banner').innerHTML = stale ? `<div class="callout warn" style="margin-bottom:18px">⏳ Les données s'arrêtent le <b>${dFmt(LAST)}</b>. Va dans <a href="#/reglages"><u>Réglages</u></a> pour les actualiser.</div>` : '';
-    $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after();
+    $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after(); deEmoji($('#page'));
   }
+  /* titres et boutons sans emoji de tête : plus sobre */
+  const EMO = /^[\p{Extended_Pictographic}\uFE0F\u200d]+\s*/u;
+  function deEmoji(root) { root.querySelectorAll('h2,h3,.btn:not(.ghost),.callout,.hero h2').forEach(el => { const n = el.firstChild; if (n && n.nodeType === 3 && EMO.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(EMO, ''); }); }
   function route() { cur = (location.hash.replace(/^#\/?/, '') || 'accueil'); if (!P[cur]) cur = 'accueil'; window.scrollTo(0, 0); render(); }
   document.addEventListener('change', ev => { const i = ev.target.closest && ev.target.closest('.cost-in'); if (!i) return; emit('cost', { id: i.dataset.id, cost: costVal(i.value) }); commit('✅ Coût enregistré'); });
   window.addEventListener('hashchange', route);
