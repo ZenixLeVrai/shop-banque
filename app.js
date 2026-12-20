@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-d';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -420,7 +420,8 @@
       for (let it = 0; it < 60; it++) {
         const todo = want.filter(n => { const x = PL[n.toLowerCase()]; return !x || now - (x.c || 0) > PLTTL; }).slice(0, 400); if (!todo.length) break;
         const r = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ code: SY.code, players: todo }) });
-        const j = await r.json(); if (j.error) throw new Error('code');
+        const tx = await r.text(); let j; try { j = JSON.parse(tx); } catch (_) { PLST.err = 'scripthtml'; PLST.msg = tx.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160); break; }
+        if (j.error) throw new Error('code'); if (j.api === 'script') { PLST.err = 'script'; PLST.msg = j.msg || ''; break; }
         if (!j.players) { PLST.err = 'oldscript'; break; }
         const c = Date.now(); let n = 0; for (const k in j.players) { PL[k] = Object.assign({ c }, j.players[k]); n++; }
         PLST.got = want.filter(x => PL[x.toLowerCase()]).length; refreshProv();
@@ -437,7 +438,7 @@
   function provInner() {
     if (!LOGS.length) return '<div class="empty">Pas encore de données.</div>';
     const A = analyzeP(), list = Array.from(A.players.values()).map(p => Object.assign({ x: PL[p.name.toLowerCase()] }, p)), known = list.filter(p => p.x && p.x.f);
-    const msg = { nokey: 'La clé API n\'est pas encore enregistrée dans le script Google (Paramètres du projet → Propriétés du script → <b>EMC_KEY</b>).', cle: 'L\'API refuse la clé : vérifie qu\'elle est bien copiée dans la propriété EMC_KEY du script.', limite: 'Limite de requêtes atteinte : on réessaiera tout seul plus tard.', erreur: 'L\'API EarthMC ne répond pas bien pour le moment, on réessaiera.', reseau: 'Le script Google ne répond pas, on réessaiera.', oldscript: 'Le script Google doit être mis à jour (nouvelle version du fichier).' }[PLST.err] || '';
+    const msg = { nokey: 'La clé API n\'est pas encore enregistrée dans le script Google (Paramètres du projet → Propriétés du script → <b>EMC_KEY</b>).', cle: 'L\'API refuse la clé : vérifie qu\'elle est bien copiée dans la propriété EMC_KEY du script.', limite: 'Limite de requêtes atteinte : on réessaiera tout seul plus tard.', erreur: 'L\'API EarthMC ne répond pas bien pour le moment, on réessaiera.', reseau: 'Le script Google ne répond pas, on réessaiera.', oldscript: 'Le script Google doit être mis à jour (nouvelle version du fichier).', script: 'Le script Google a une erreur : ' + e(PLST.msg || '?'), scripthtml: 'Le script Google a répondu une page d\'erreur au lieu des données. Message : ' + e(PLST.msg || '?') + ' (souvent : il faut autoriser le script, lance la fonction tester_api dans l\'éditeur, puis redéploie une nouvelle version).' }[PLST.err] || '';
     const status = !syncOn() ? 'Le partage en équipe est nécessaire pour cette section.' : msg ? `<div class="callout warn">${msg}</div>` : PLST.busy ? `Récupération des infos… ${fmt(PLST.got || 0)} / ${fmt(PLST.total || 0)} joueurs` : '';
     if (!known.length) return (status ? `<p class="hint">${status}</p>` : '') + (PLST.busy || msg ? '' : '<div class="empty">Les infos des joueurs arrivent…</div>');
     const na = new Map(), tw = new Map(); let spendAll = 0;
