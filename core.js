@@ -81,6 +81,15 @@
     logs.sort((a, b) => a.t - b.t);
     return { logs, skipped, raw: rows.slice(1).filter(c => c.some(x => String(x).trim() !== '')).length };
   }
+  /* « HeadDatabase's Head » regroupe en réalité 3 items du serveur (têtes de joueurs) : on les distingue au prix unitaire
+     Gold Crate ≈ 47-50 g, Bruh Box 160-200 g, Mystery Crate 260-310 g */
+  const HEAD_RE = /^headdatabase(\W?s)? head$/i;
+  function splitHead(name, pu, q, g) {
+    if (!HEAD_RE.test(name)) return name;
+    const u = pu > 0 ? pu : (q > 0 ? g / q : 0);
+    return u < 100 ? 'Gold Crate' : u < 230 ? 'Bruh Box' : 'Mystery Crate';
+  }
+  const isHeadName = n => HEAD_RE.test(n);
   function groupByBlock(logs) {
     const m = new Map();
     for (const l of logs) { let a = m.get(l.b); if (!a) m.set(l.b, a = []); a.push(l); }
@@ -196,9 +205,10 @@
     { id: 'drops', label: 'Drops & objets', emoji: '🦴' }, { id: 'ocean', label: 'Océan & glace', emoji: '🌊' }, { id: 'redstone', label: 'Redstone & rails', emoji: '🔴' },
     { id: 'utilitaires', label: 'Blocs utilitaires', emoji: '🛠️' }, { id: 'minerais', label: 'Minerais & métaux', emoji: '💎' }, { id: 'nether', label: 'Nether', emoji: '🔥' },
     { id: 'end', label: 'End', emoji: '🌌' }, { id: 'lumiere', label: 'Lumière', emoji: '💡' }, { id: 'equipement', label: 'Équipement & trims', emoji: '⚔️' },
-    { id: 'divers', label: 'Divers', emoji: '📦' }
+    { id: 'serveur', label: 'Items du serveur', emoji: '🎁' }, { id: 'divers', label: 'Divers', emoji: '📦' }
   ];
   const CAT_RULES = [
+    ['serveur', /^(bruh box|gold crate|mystery crate)$/],
     ['equipement', /armor trim|^mace$|trident|netherite upgrade/],
     ['nourriture', /^(egg|blue egg|brown egg|sniffer egg)$/],
     ['ocean', /^(wolf armor|armadillo scute)$/],
@@ -270,6 +280,6 @@
   }
 
   root.Core = { DUB, DAY, autoStack, num, parseDate, parseCSV, parseLogs, groupByBlock, stackSizeOf,
-    autoThreshold, computeBlock, reduceEvents, eventRanking, CATS, catOf, analyze, bucketDays, dayKey, weekStart, firstSeen };
+    autoThreshold, computeBlock, reduceEvents, eventRanking, CATS, catOf, splitHead, isHeadName, analyze, bucketDays, dayKey, weekStart, firstSeen };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

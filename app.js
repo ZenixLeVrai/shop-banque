@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-21-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-21-d';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -129,9 +129,9 @@
   function recompute() {
     const lk = LOGS.length + '|' + (LOGS.length ? LOGS[LOGS.length - 1].id + '|' + LOGS[0].id : '');
     const al = aliasMap(), sig = Object.keys(al).map(k => k + '>' + al[k]).join('|');
-    if (lk !== LK || LOGS !== LKL || sig !== ALSIG) { LK = lk; LKL = LOGS; ALSIG = sig; for (const l of LOGS) { if (l.p0 === undefined) l.p0 = l.p; l.p = al[l.p0.toLowerCase()] || l.p0; } BYB = C.groupByBlock(LOGS); ALL = null; STA = {}; EVR = null; }
+    if (lk !== LK || LOGS !== LKL || sig !== ALSIG) { LK = lk; LKL = LOGS; ALSIG = sig; for (const l of LOGS) { if (l.p0 === undefined) l.p0 = l.p; l.p = al[l.p0.toLowerCase()] || l.p0; if (l.b0 === undefined) l.b0 = l.b; l.b = C.splitHead(l.b0, l.pu, l.q, l.g); } BYB = C.groupByBlock(LOGS); ALL = null; STA = {}; EVR = null; }
     LAST = LOGS.length ? LOGS[LOGS.length - 1].t : Date.now();
-    const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)]);
+    const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)].filter(n => !C.isHeadName(n)));
     RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST));
     PEND = new Map(); S.orders.forEach(o => { if (!o.rt) PEND.set(o.bloc, (PEND.get(o.bloc) || 0) + o.q); });
     RES.forEach(r => { r.cat = (S.blocks[r.name] || {}).cat || C.catOf(r.name); r.pending = PEND.get(r.name) || 0; r.rest = Math.max(0, r.toOrderUnits - r.pending); r.restStacks = Math.ceil(r.rest / r.stack); });
