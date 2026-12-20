@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-g';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-h';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -461,8 +461,8 @@
       const r = na.get(nn) || na.set(nn, { name: nn, n: 0, v: 0, a: 0 }).get(nn); r.n++; r.v += p.v; r.a += p.a; spendAll += p.v;
       if (tt) { const q = tw.get(tt) || tw.set(tt, { name: tt, n: 0, v: 0, a: 0 }).get(tt); q.n++; q.v += p.v; q.a += p.a; } }
     const grp = (m, lim, lab) => { const L = Array.from(m.values()).sort((a, b) => b.v - a.v || b.n - a.n).slice(0, lim); return `<table class="tbl"><thead><tr><th>${lab}</th><th class="num">Joueurs</th><th class="num">Achète au shop</th><th class="num">Vend au shop</th><th style="width:20%">Part des achats</th></tr></thead><tbody>${L.map(r => `<tr><td><b>${e(r.name)}</b></td><td class="num">${fmt(r.n)}</td><td class="num">${gold(r.v)}</td><td class="num">${gold(r.a)}</td><td><div class="bar"><i style="width:${spendAll ? Math.max(2, Math.round(r.v / spendAll * 100)) : 0}%"></i></div></td></tr>`).join('')}</tbody></table>`; };
-    const nats = Array.from(new Set(known.map(p => p.x.na || 'Sans nation'))).sort((a, b) => a.localeCompare(b)), nat = nats.includes(UI.pvn) ? UI.pvn : 'all';
-    let rows = nat === 'all' ? known : known.filter(p => (p.x.na || 'Sans nation') === nat);
+    const lost = list.filter(p => p.x && !p.x.f), nats = Array.from(new Set(known.map(p => p.x.na || 'Sans nation'))).sort((a, b) => a.localeCompare(b)).concat(lost.length ? ['Introuvables'] : []), nat = nats.includes(UI.pvn) ? UI.pvn : 'all';
+    let rows = nat === 'all' ? known : nat === 'Introuvables' ? lost : known.filter(p => (p.x.na || 'Sans nation') === nat);
     const K = { old: p => p.x.r || Infinity, new: p => -(p.x.r || 0), spend: p => -p.v, sell: p => -p.a, seen: p => -(p.x.l || 0), az: p => p.name.toLowerCase() };
     const sk = UI.pvs in K ? UI.pvs : 'old'; rows = rows.slice().sort((a, b) => { const x = K[sk](a), y = K[sk](b); return x < y ? -1 : x > y ? 1 : 0; });
     const lim = UI.pvl || 40;
