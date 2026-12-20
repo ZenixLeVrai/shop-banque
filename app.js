@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-e';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-f';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -378,24 +378,31 @@
   const restockIn = from => { let cost = 0, n = 0, miss = 0; S.refills.forEach(r => { if (r.t >= from) { n++; if (r.cost == null) miss++; else cost += r.cost; } }); return { cost, n, miss }; };
   const periodLogs = () => UI.period ? (STA.pl && STA.pk === UI.period ? STA.pl : (STA.pk = UI.period, STA.pa = null, STA.pl = LOGS.filter(l => l.t > LAST - UI.period * DAY))) : LOGS;
   const analyzeP = () => { if (!UI.period) return ALL || C.analyze(LOGS); periodLogs(); return STA.pa || (STA.pa = C.analyze(STA.pl)); };
+  const SECS = [['resume', 'Résumé'], ['stock', 'Stock'], ['types', 'Types de blocs'], ['blocs', 'Blocs'], ['joueurs', 'Joueurs'], ['affluence', 'Affluence']];
   P.stats = () => {
     if (!LOGS.length) return hero();
-    const L = periodLogs(), A = analyzeP(), R = restockIn(periodFrom()), net = A.sales - A.buys - R.cost;
+    const L = periodLogs(), A = analyzeP(), R = restockIn(periodFrom()), net = A.sales - A.buys - R.cost, sec = SECS.some(s => s[0] === UI.sec) ? UI.sec : 'resume';
     const kp = (cl, t, v, s) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`;
-    return `<div class="row"><div class="pills">${PER.map(([d, l]) => `<button class="pill ${UI.period === d ? 'on' : ''}" data-act="period" data-d="${d}">${l}</button>`).join('')}</div><span class="sp"></span><span class="muted">Du ${dShort(A.first)} au ${dShort(A.last)}</span></div>
-    <div class="grid g6 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats aux joueurs', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp('orange', 'Réappros', gold(R.cost), R.n ? fmt(R.n) + ' réappro(s)' + (R.miss ? ' · ' + R.miss + ' sans coût' : '') : 'aucun noté')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats − réappros')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
+    const S_ = {
+      resume: () => `<div class="grid g6 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats aux joueurs', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp('orange', 'Réappros', gold(R.cost), R.n ? fmt(R.n) + ' réappro(s)' + (R.miss ? ' · ' + R.miss + ' sans coût' : '') : 'aucun noté')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats − réappros')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
     ${!R.n ? `<div class="callout mt">💡 Note ce que coûtent tes réappros et tes commandes (menu « À commander ») : le bénéfice net tiendra alors compte de ce que tu paies aux fournisseurs.</div>` : R.miss ? `<div class="callout mt">⚠️ ${R.miss} réappro(s) sur ${R.n} n'ont pas de coût noté : le bénéfice est surestimé. Complète-les dans « À commander » → journal des réapprovisionnements.</div>` : ''}
-    ${stockSection()}${catSection(A)}<div class="grid g2 mt"><div class="card"><h2>📈 Ventes, achats et réappros par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
+    <div class="grid g2 mt"><div class="card"><h2>📈 Ventes, achats et réappros par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
     <div class="card"><h2>💵 Bénéfice cumulé</h2><p class="hint">Ventes − achats − réappros, jour après jour</p><div class="chart"><canvas id="c-net"></canvas></div></div>
-    <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div>
-    <div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
-    <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div>
-    <div class="card"><h2>🏆 Blocs qui rapportent le plus</h2><p class="hint">Ventes en or</p><div class="chart tall"><canvas id="c-top"></canvas></div></div>
-    <div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div></div>
-    <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il y a de transactions.</p>${heat(A)}</div>
-    <div class="grid g2 mt"><div class="card"><h2>📦 Les blocs les plus vendus (quantité)</h2>${tbl(Array.from(A.blocks.values()).sort((a, b) => b.qv - a.qv).slice(0, 15), 'block')}</div>
+    <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div></div>`,
+      stock: () => `${stockSection()}`,
+      types: () => `${catSection(A)}`,
+      blocs: () => `<div class="grid g2 mt"><div class="card"><h2>🏆 Blocs qui rapportent le plus</h2><p class="hint">Ventes en or</p><div class="chart tall"><canvas id="c-top"></canvas></div></div>
+    <div class="card"><h2>📦 Les blocs les plus vendus (quantité)</h2>${tbl(Array.from(A.blocks.values()).sort((a, b) => b.qv - a.qv).slice(0, 15), 'block')}</div></div>`,
+      joueurs: () => `<div class="grid g2 mt"><div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div>
     <div class="card"><h2>👥 Joueurs qui vendent le plus au shop</h2><p class="hint">Ils t'apportent des blocs (achats du shop).</p>${tbl(Array.from(A.players.values()).sort((a, b) => b.a - a.a).slice(0, 15), 'player', 'a')}</div></div>
-    <div class="card mt"><h2>Provenance des joueurs</h2><p class="hint">Nation, ville et ancienneté des joueurs qui ont acheté ou vendu sur la période choisie (données du serveur EarthMC).</p><div id="prov">${provInner()}</div></div>`;
+    <div class="card mt"><h2>Provenance des joueurs</h2><p class="hint">Nation, ville et ancienneté des joueurs qui ont acheté ou vendu sur la période choisie (données du serveur EarthMC).</p><div id="prov">${provInner()}</div></div>`,
+      affluence: () => `<div class="grid g2 mt"><div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
+    <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div></div>
+    <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il y a de transactions.</p>${heat(A)}</div>`
+    };
+    return `<div class="row"><div class="pills">${PER.map(([d, l]) => `<button class="pill ${UI.period === d ? 'on' : ''}" data-act="period" data-d="${d}">${l}</button>`).join('')}</div><span class="sp"></span><span class="muted">Du ${dShort(A.first)} au ${dShort(A.last)}</span></div>
+    <div class="tabs mt" role="tablist">${SECS.map(s => `<button class="tab ${sec === s[0] ? 'on' : ''}" data-act="sec" data-s="${s[0]}">${s[1]}</button>`).join('')}</div>
+    ${S_[sec]()}`;
   };
   function tbl(rows, kind, f) {
     f = f || 'v'; return `<table class="tbl"><thead><tr><th>${kind === 'block' ? 'Bloc' : 'Joueur'}</th><th class="num">${kind === 'block' ? 'Quantité' : 'Or'}</th><th class="num">${kind === 'block' ? 'Or' : 'Transactions'}</th></tr></thead><tbody>${rows.map(r => `<tr><td><span class="name" data-${kind}="${e(r.name)}">${bn(r.name)}</span></td><td class="num">${kind === 'block' ? fmt(r.qv) : gold(r[f])}</td><td class="num">${kind === 'block' ? gold(r.v) : fmt(r.n)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">—</td></tr>'}</tbody></table>`;
@@ -460,7 +467,7 @@
   function bindProv() { const s = $('#pv-s'), n = $('#pv-n'); if (s) s.onchange = () => { UI.pvs = s.value; UI.pvl = 40; refreshProv(); }; if (n) n.onchange = () => { UI.pvn = n.value; UI.pvl = 40; refreshProv(); }; }
 
   P.stats.after = () => {
-    if (!LOGS.length) return; const A = analyzeP(); bindProv(); plLoad().then(() => { refreshProv(); ensurePlayers(); });
+    if (!LOGS.length) return; const A = analyzeP(); if ($('#prov')) { bindProv(); plLoad().then(() => { refreshProv(); ensurePlayers(); }); }
     { const RD = new Map(), from = periodFrom(); S.refills.forEach(f => { if (f.cost && f.t >= from) { const k = C.dayKey(f.t); RD.set(k, (RD.get(k) || 0) + f.cost); } });
       const ks = Array.from(new Set(A.dayList.map(d => d.k).concat(Array.from(RD.keys())))).sort(), dd = k => A.days.get(k) || { v: 0, a: 0 }; let cum = 0;
       mk('c-day', 'line', { labels: ks.map(k => k.slice(5)), datasets: [{ label: 'Ventes', data: ks.map(k => Math.round(dd(k).v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: ks.map(k => Math.round(dd(k).a)), borderColor: O, tension: .3, pointRadius: 0 }, { label: 'Réappros', data: ks.map(k => Math.round(RD.get(k) || 0)), borderColor: '#c2432f', tension: .3, pointRadius: 0 }] }, { unit: ' g' });
@@ -759,7 +766,7 @@
     'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n'), val('rf-c')); },
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
     'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
-    'save-block': el => saveBlock(el.dataset.n), 'pv-more': () => { UI.pvl = (UI.pvl || 40) + 40; refreshProv(); },
+    'save-block': el => saveBlock(el.dataset.n), sec: el => { UI.sec = el.dataset.s; render(); }, 'pv-more': () => { UI.pvl = (UI.pvl || 40) + 40; refreshProv(); },
     'ev-pick': el => { UI.ev = el.dataset.id; render(); }, 'ev-new': () => evForm(null), 'ev-edit': el => evForm((S.events || []).find(x => x.id === el.dataset.id)), 'ev-save': el => evSave(el.dataset.id), 'ev-copy': evCopy,
     'ev-del': el => { if (!confirm('Supprimer cet event ?')) return; emit('event_del', { id: el.dataset.id }); UI.ev = null; commit('Event supprimé'); },
     'save-settings': () => { emit('settings', { maxStacks: Math.max(1, +val('s-max') || 108), coverDays: Math.max(1, +val('s-cover') || 5) }); commit('✅ Réglages enregistrés'); },
