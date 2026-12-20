@@ -81,13 +81,17 @@
     logs.sort((a, b) => a.t - b.t);
     return { logs, skipped, raw: rows.slice(1).filter(c => c.some(x => String(x).trim() !== '')).length };
   }
-  /* « HeadDatabase's Head » regroupe en réalité 3 items du serveur (têtes de joueurs) : on les distingue au prix unitaire
-     Gold Crate ≈ 47-50 g, Bruh Box 160-200 g, Mystery Crate 260-310 g */
+  /* « HeadDatabase's Head » regroupe en réalité 3 items du serveur (têtes de joueurs) : on les distingue au prix unitaire,
+     modifiable dans les Réglages. Un prix inconnu laisse la ligne sous son nom d'origine. */
   const HEAD_RE = /^headdatabase(\W?s)? head$/i;
-  function splitHead(name, pu, q, g) {
+  const HEAD_NAMES = { gold: 'Gold Crate', bruh: 'Bruh Box', mystery: 'Mystery Crate' };
+  const HEAD_DEF = { gold: [5, 4.67], bruh: [16, 20], mystery: [26, 31] };
+  function headsOf(S) { const h = (S && S.settings && S.settings.heads) || {}, o = {}; for (const k in HEAD_DEF) o[k] = Array.isArray(h[k]) ? h[k] : HEAD_DEF[k]; return o; }
+  function headKey(u, heads) { if (!(u > 0)) return null; for (const k in HEAD_NAMES) for (const p of heads[k] || []) if (Math.abs(u - p) <= Math.max(0.05, p * 0.01)) return k; return null; }
+  function splitHead(name, pu, q, g, heads) {
     if (!HEAD_RE.test(name)) return name;
-    const u = pu > 0 ? pu : (q > 0 ? g / q : 0);
-    return u < 100 ? 'Gold Crate' : u < 230 ? 'Bruh Box' : 'Mystery Crate';
+    const k = headKey(pu > 0 ? pu : (q > 0 ? g / q : 0), heads || HEAD_DEF);
+    return k ? HEAD_NAMES[k] : name;
   }
   const isHeadName = n => HEAD_RE.test(n);
   function groupByBlock(logs) {
@@ -273,6 +277,7 @@
         case 'extra': if (typeof d.n === 'string' && d.n && d.n.length < 100 && !R.extra.includes(d.n)) R.extra.push(d.n); break;
         case 'settings': { if (Array.isArray(d.catOrder)) R.settings.catOrder = d.catOrder.filter(x => typeof x === 'string').slice(0, 40);
           const ms = Number(d.maxStacks); if (ms >= 1 && ms <= 1000) R.settings.maxStacks = Math.round(ms);
+          if (d.heads && typeof d.heads === 'object') { const H = {}; for (const k of ['gold', 'bruh', 'mystery']) H[k] = (Array.isArray(d.heads[k]) ? d.heads[k] : []).map(Number).filter(v => isFinite(v) && v > 0 && v < 1e6).slice(0, 12); R.settings.heads = H; }
           const cd = Number(d.coverDays); if (cd >= 1 && cd <= 365) R.settings.coverDays = Math.round(cd); break; }
       }
     }
@@ -280,6 +285,6 @@
   }
 
   root.Core = { DUB, DAY, autoStack, num, parseDate, parseCSV, parseLogs, groupByBlock, stackSizeOf,
-    autoThreshold, computeBlock, reduceEvents, eventRanking, CATS, catOf, splitHead, isHeadName, analyze, bucketDays, dayKey, weekStart, firstSeen };
+    autoThreshold, computeBlock, reduceEvents, eventRanking, CATS, catOf, splitHead, isHeadName, headsOf, HEAD_NAMES, HEAD_DEF, analyze, bucketDays, dayKey, weekStart, firstSeen };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
