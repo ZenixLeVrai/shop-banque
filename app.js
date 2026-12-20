@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-f';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-g';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -440,6 +440,13 @@
     } catch (_) { PLST.err = PLST.err || 'reseau'; }
     PLST.busy = false; plSave(); refreshProv();
   }
+  const plCard = n => { const x = PL[n.toLowerCase()]; if (x && x.f) return `<p style="margin-top:8px"><b>${e(x.na || 'Sans nation')}</b>${x.v ? ' · ' + e(x.v) : ''} · inscrit sur le serveur depuis ${ancien(x.r)} (${dShort(x.r)}) · vu ${ilya(x.l)}</p>`; return x ? '<p class="muted" style="margin-top:8px">Joueur introuvable sur EarthMC (pseudo changé ?)</p>' : syncOn() ? '<p class="muted" id="pl-one" style="margin-top:8px">Infos EarthMC en cours de chargement…</p>' : ''; };
+  async function plOne(name) {
+    await plLoad(); const k = name.toLowerCase(), x = PL[k]; if (!syncOn() || (x && Date.now() - (x.c || 0) < PLTTL) || PLST.busy) return;
+    try { const r = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ code: SY.code, players: [name] }) }); const j = await r.json();
+      if (j.players && j.players[k]) { PL[k] = Object.assign({ c: Date.now() }, j.players[k]); plSave(); if (cur === 'profil' && !busy()) render(); }
+      else { const el = $('#pl-one'); if (el) el.textContent = j.api === 'nokey' ? 'Clé EarthMC non configurée dans le script.' : 'Infos EarthMC pas encore disponibles.'; } } catch (_) { const el = $('#pl-one'); if (el) el.textContent = 'Infos EarthMC indisponibles pour le moment.'; }
+  }
   const ancien = t => { if (!t) return '—'; const m = Math.max(0, Math.floor((Date.now() - t) / 2629800000)), y = Math.floor(m / 12), r = m % 12; return y ? y + ' an' + (y > 1 ? 's' : '') + (r ? ' ' + r + ' mois' : '') : r ? r + ' mois' : 'moins d\'un mois'; };
   const ilya = t => { if (!t) return '—'; const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d < 31 ? 'il y a ' + d + ' j' : d < 365 ? 'il y a ' + Math.floor(d / 30) + ' mois' : 'il y a ' + Math.floor(d / 365) + ' an' + (d >= 730 ? 's' : ''); };
   const PV_SORT = { old: 'Plus anciens d\'abord', new: 'Plus récents d\'abord', spend: 'Ceux qui achètent le plus', sell: 'Ceux qui vendent le plus', seen: 'Dernière connexion', az: 'Nom (A → Z)' };
@@ -525,7 +532,7 @@
     const shopAvg = ALL.nSales ? ALL.sales / ALL.nSales : 0, basket = A.nSales ? A.sales / A.nSales : 0;
     const bestDay = A.dayList.reduce((b, d) => !b || d.n > b.n ? d : b, null), bh = maxIdx(A.hours.map(h => h.n)), bw = maxIdx(A.wd.map(h => h.n));
     PF = { kind: 'joueur', name, A, ls };
-    return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">🧑 ${e(name)}</h2>${tagS}</div><p class="muted">Premier achat le ${dShort(A.first)} · dernière activité le ${dShort(A.last)} (il y a ${ago(A.last)})</p></div>
+    return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">🧑 ${e(name)}</h2>${tagS}</div><p class="muted">Premier achat le ${dShort(A.first)} · dernière activité le ${dShort(A.last)} (il y a ${ago(A.last)})</p>${plCard(name)}</div>
     <div class="grid g5 mt">${kpi('green', 'A dépensé', gold(A.sales), `${fmt(A.nSales)} achats · n°${rankOf(all, 'v', name)} sur ${fmt(all.length)}`)}${kpi('', 'T\'a vendu', gold(A.buys), `${fmt(A.nBuys)} ventes au shop · n°${rankOf(all, 'a', name)}`)}${kpi('gold', 'Transactions', fmt(A.n), `sur ${spanD} jours`)}${kpi('violet', 'Panier moyen', gold(basket), `moyenne du shop : ${gold(shopAvg)}`)}${kpi('grey', 'Blocs différents', fmt(A.blocks.size), 'achetés ou vendus')}
     ${kpi('orange', 'Jours actifs', fmt(A.dayList.length), `${Math.round(A.dayList.length / spanD * 100)} % des jours`)}${kpi('', 'Heure favorite', bh + ' h', `${fmt(A.hours[bh].n)} transactions`)}${kpi('', 'Jour favori', WD[bw], `${fmt(A.wd[bw].n)} transactions`)}${kpi('green', 'Record en un jour', bestDay ? fmt(bestDay.n) + ' trans.' : '—', bestDay ? dShort(bestDay.t) : '')}${kpi('grey', 'Solde pour le shop', gold(A.sales - A.buys), 'ventes − achats')}</div>
     <div class="row mt"><span class="sp"></span>${bucketPills()}</div>
@@ -568,6 +575,7 @@
     return bar + '<div class="mt"></div>' + (pf.kind === 'bloc' ? blockView(pf.name) : playerView(pf.name));
   };
   P.profil.after = () => {
+    if (PF && PF.kind === 'joueur') plOne(PF.name);
     if (!LOGS.length) return;
     $('#pf-q').onchange = ev => { const v = ev.target.value.trim().toLowerCase(); if (!v) return; const k = UI.pfk || 'joueur', pool = k === 'bloc' ? RES.map(r => r.name) : players().map(p => p.name); const hit = pool.find(n => n.toLowerCase() === v) || pool.find(n => nm(n).includes(nz(v))); if (hit) goProfile(k, hit); else toast('❌ Rien trouvé pour « ' + ev.target.value + ' »'); };
     if (!PF) return; const { A, ls } = PF;
