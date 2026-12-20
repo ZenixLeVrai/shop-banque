@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-h';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-i';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -47,7 +47,7 @@
   const syncOn = () => !!(SY.url && SY.code);
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   function persistEv() { lsSet('shopsite_events', EV); lsSet('shopsite_outbox', Array.from(OUT)); }
-  function rebuild() { const R = C.reduceEvents(EV); S.blocks = R.blocks; S.extra = R.extra; S.refills = R.refills; S.orders = R.orders; S.events = R.events; S.settings = Object.assign({}, DEF().settings, { csvUrl: S.settings.csvUrl }, R.settings); }
+  function rebuild() { const R = C.reduceEvents(EV); S.blocks = R.blocks; S.extra = R.extra; S.refills = R.refills; S.orders = R.orders; S.events = R.events; S.aliases = R.aliases; S.settings = Object.assign({}, DEF().settings, { csvUrl: S.settings.csvUrl }, R.settings); }
   function emit(type, d) {
     const ev = { id: newId(), ts: Date.now(), who: SY.who || '', type, d }; EV.push(ev); OUT.add(ev.id); return ev;
   }
@@ -122,10 +122,11 @@
   function softRender() { if (busy()) { const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
 
   /* ---------- Données calculées ---------- */
-  let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map(), LK = '', LKL = null, STA = {};
+  let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map(), PL = {}, EVR = null, ALSIG = '', LK = '', LKL = null, STA = {};
   function recompute() {
     const lk = LOGS.length + '|' + (LOGS.length ? LOGS[LOGS.length - 1].id + '|' + LOGS[0].id : '');
-    if (lk !== LK || LOGS !== LKL) { LK = lk; LKL = LOGS; BYB = C.groupByBlock(LOGS); ALL = null; STA = {}; }
+    const al = aliasMap(), sig = Object.keys(al).map(k => k + '>' + al[k]).join('|');
+    if (lk !== LK || LOGS !== LKL || sig !== ALSIG) { LK = lk; LKL = LOGS; ALSIG = sig; for (const l of LOGS) { if (l.p0 === undefined) l.p0 = l.p; l.p = al[l.p0.toLowerCase()] || l.p0; } BYB = C.groupByBlock(LOGS); ALL = null; STA = {}; EVR = null; }
     LAST = LOGS.length ? LOGS[LOGS.length - 1].t : Date.now();
     const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)]);
     RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST));
@@ -414,10 +415,19 @@
     return h + '</div>';
   }
 
+  /* Pseudos changés : alias saisis à la main (partagés) + alias trouvés automatiquement par UUID (le script voit que le pseudo a changé) */
+  function aliasMap() {
+    const m = Object.create(null);
+    for (const k in PL) { const x = PL[k]; if (x && x.f && x.n && x.n.toLowerCase() !== k) m[k] = x.n; }
+    const s = S.aliases || {}; for (const k in s) m[k] = s[k];
+    for (const k in m) { let t = m[k], n = 0; while (m[t.toLowerCase()] && n++ < 5) t = m[t.toLowerCase()]; m[k] = t; }
+    return m;
+  }
+  const aliasCheck = () => { const al = aliasMap(); if (Object.keys(al).map(k => k + '>' + al[k]).join('|') !== ALSIG) { recompute(); if (!busy()) render(); } };
   /* ---------- Provenance des joueurs (API EarthMC, via le script Google : la clé n'est jamais dans le site) ---------- */
-  let PL = {}, PLST = { busy: false, err: '', tried: false }, PLLOAD = false;
+  let PLST = { busy: false, err: '', tried: false }, PLLOAD = false;
   const PLTTL = 6 * 3600 * 1000;
-  async function plLoad() { if (PLLOAD) return; PLLOAD = true; const s = await IDB.get('players'); if (s && s.m) PL = s.m; }
+  async function plLoad() { if (PLLOAD) return; PLLOAD = true; const s = await IDB.get('players'); if (s && s.m) { PL = s.m; aliasCheck(); } }
   const plSave = () => IDB.set('players', { m: PL });
   async function ensurePlayers() {
     await plLoad(); if (PLST.busy || !syncOn() || !ALL) return;
@@ -438,18 +448,19 @@
         await new Promise(ok => setTimeout(ok, 300));
       }
     } catch (_) { PLST.err = PLST.err || 'reseau'; }
-    PLST.busy = false; plSave(); refreshProv();
+    PLST.busy = false; plSave(); aliasCheck(); refreshProv();
   }
   const plCard = n => { const x = PL[n.toLowerCase()]; if (x && x.f) return `<p style="margin-top:8px"><b>${e(x.na || 'Sans nation')}</b>${x.v ? ' · ' + e(x.v) : ''} · inscrit sur le serveur depuis ${ancien(x.r)} (${dShort(x.r)}) · vu ${ilya(x.l)}</p>`; return x ? '<p class="muted" style="margin-top:8px">Joueur introuvable sur EarthMC (pseudo changé ?)</p>' : syncOn() ? '<p class="muted" id="pl-one" style="margin-top:8px">Infos EarthMC en cours de chargement…</p>' : ''; };
   async function plOne(name) {
     await plLoad(); const k = name.toLowerCase(), x = PL[k]; if (!syncOn() || (x && Date.now() - (x.c || 0) < PLTTL) || PLST.busy) return;
     try { const r = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ code: SY.code, players: [name] }) }); const j = await r.json();
-      if (j.players && j.players[k]) { PL[k] = Object.assign({ c: Date.now() }, j.players[k]); plSave(); if (cur === 'profil' && !busy()) render(); }
+      if (j.players && j.players[k]) { PL[k] = Object.assign({ c: Date.now() }, j.players[k]); plSave(); aliasCheck(); if (cur === 'profil' && !busy()) render(); }
       else { const el = $('#pl-one'); if (el) el.textContent = j.api === 'nokey' ? 'Clé EarthMC non configurée dans le script.' : 'Infos EarthMC pas encore disponibles.'; } } catch (_) { const el = $('#pl-one'); if (el) el.textContent = 'Infos EarthMC indisponibles pour le moment.'; }
   }
   const ancien = t => { if (!t) return '—'; const m = Math.max(0, Math.floor((Date.now() - t) / 2629800000)), y = Math.floor(m / 12), r = m % 12; return y ? y + ' an' + (y > 1 ? 's' : '') + (r ? ' ' + r + ' mois' : '') : r ? r + ' mois' : 'moins d\'un mois'; };
   const ilya = t => { if (!t) return '—'; const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d < 31 ? 'il y a ' + d + ' j' : d < 365 ? 'il y a ' + Math.floor(d / 30) + ' mois' : 'il y a ' + Math.floor(d / 365) + ' an' + (d >= 730 ? 's' : ''); };
   const PV_SORT = { old: 'Plus anciens d\'abord', new: 'Plus récents d\'abord', spend: 'Ceux qui achètent le plus', sell: 'Ceux qui vendent le plus', seen: 'Dernière connexion', az: 'Nom (A → Z)' };
+  function manualAliases() { const s = S.aliases || {}, ks = Object.keys(s); return ks.length ? `<h3 style="margin:22px 0 8px">Pseudos associés à la main (${ks.length})</h3><div class="pills">${ks.map(k => `<span class="pill">${e(k)} → ${e(s[k])} <a href="#" data-act="alias-del" data-n="${e(k)}" title="Retirer">✕</a></span>`).join('')}</div>` : ''; }
   function provInner() {
     if (!LOGS.length) return '<div class="empty">Pas encore de données.</div>';
     const A = analyzeP(), list = Array.from(A.players.values()).map(p => Object.assign({ x: PL[p.name.toLowerCase()] }, p)), known = list.filter(p => p.x && p.x.f);
@@ -468,7 +479,7 @@
     const lim = UI.pvl || 40;
     return `${status ? `<p class="hint">${status}</p>` : ''}<h3 style="margin-bottom:8px">Nations</h3><div class="scroll" style="max-height:none">${grp(na, 10, 'Nation')}</div><h3 style="margin:22px 0 8px">Villes</h3><div class="scroll" style="max-height:none">${grp(tw, 10, 'Ville')}</div>
     <h3 style="margin:22px 0 8px">Les joueurs un par un</h3><div class="row" style="margin-bottom:10px"><select id="pv-s">${Object.entries(PV_SORT).map(([k, v]) => `<option value="${k}" ${sk === k ? 'selected' : ''}>${v}</option>`).join('')}</select><select id="pv-n"><option value="all">Toutes les nations</option>${nats.map(n => `<option ${nat === n ? 'selected' : ''}>${e(n)}</option>`).join('')}</select><span class="muted">${fmt(rows.length)} joueur${rows.length > 1 ? 's' : ''}${list.length > known.length ? ' · ' + fmt(list.length - known.length) + ' sans info (pseudo changé ou en attente)' : ''}</span></div>
-    <div class="scroll" style="max-height:520px"><table class="tbl"><thead><tr><th>Joueur</th><th>Nation</th><th>Ville</th><th>Inscrit depuis</th><th>Dernière connexion</th><th class="num">Achète au shop</th><th class="num">Vend au shop</th></tr></thead><tbody>${rows.slice(0, lim).map(p => `<tr><td><span class="name" data-player="${e(p.name)}">${e(p.name)}</span></td><td>${e(p.x.na || '—')}</td><td>${e(p.x.v || '—')}</td><td>${ancien(p.x.r)}<span class="sub">${p.x.r ? dShort(p.x.r) : ''}</span></td><td>${ilya(p.x.l)}</td><td class="num">${gold(p.v)}</td><td class="num">${gold(p.a)}</td></tr>`).join('')}</tbody></table></div>${rows.length > lim ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="pv-more">Voir 40 de plus</button></div>` : ''}`;
+    <div class="scroll" style="max-height:520px"><table class="tbl"><thead><tr><th>Joueur</th><th>Nation</th><th>Ville</th><th>Inscrit depuis</th><th>Dernière connexion</th><th class="num">Achète au shop</th><th class="num">Vend au shop</th></tr></thead><tbody>${rows.slice(0, lim).map(p => `<tr><td><span class="name" data-player="${e(p.name)}">${e(p.name)}</span>${nat === 'Introuvables' ? ` <button class="btn sm" data-act="alias" data-n="${e(p.name)}">Il a changé de pseudo</button>` : ''}</td><td>${e(p.x.na || '—')}</td><td>${e(p.x.v || '—')}</td><td>${ancien(p.x.r)}<span class="sub">${p.x.r ? dShort(p.x.r) : ''}</span></td><td>${ilya(p.x.l)}</td><td class="num">${gold(p.v)}</td><td class="num">${gold(p.a)}</td></tr>`).join('')}</tbody></table></div>${nat === 'Introuvables' ? '<p class="hint mt">Clique sur « Il a changé de pseudo » et tape son pseudo actuel : toutes ses transactions seront regroupées sous le nouveau pseudo (stats, profil, events).</p>' : ''}${manualAliases()}${rows.length > lim ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="pv-more">Voir 40 de plus</button></div>` : ''}`;
   }
   function refreshProv() { const el = $('#prov'); if (!el || cur !== 'stats') return; const a = document.activeElement, keep = a && a.id; el.innerHTML = provInner(); bindProv(); if (keep && $('#' + keep)) $('#' + keep).focus(); }
   function bindProv() { const s = $('#pv-s'), n = $('#pv-n'); if (s) s.onchange = () => { UI.pvs = s.value; UI.pvl = 40; refreshProv(); }; if (n) n.onchange = () => { UI.pvn = n.value; UI.pvl = 40; refreshProv(); }; }
@@ -632,7 +643,6 @@
   const EV_METRIC = { gold: ['Or échangé', 'g'], qty: ['Quantité de blocs', 'blocs'], tx: ['Nombre de transactions', 'transactions'] };
   const evVal = (r, k) => k === 'g' ? gold(r.g) : k === 'q' ? fmt(r.q) + ' blocs' : fmt(r.n) + ' transaction' + (r.n > 1 ? 's' : '');
   const evSel = () => { const L = (S.events || []).slice().sort((a, b) => b.start - a.start); return L.find(x => x.id === UI.ev) || L.find(x => evState(x) === 'live') || L.find(x => evState(x) === 'soon') || L[0] || null; };
-  let EVR = null;
   const evRank = ev => { const k = ev.id + '|' + LK + '|' + ev.start + ev.end + ev.metric + ev.excl.join(); if (!EVR || EVR.k !== k) EVR = { k, r: C.eventRanking(LOGS, ev) }; return EVR.r; };
   const MEDAL = ['#e0a419', '#aab3ad', '#b87333'];
   function podium(title, sub, list, key, prizes) {
@@ -774,7 +784,9 @@
     'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n'), val('rf-c')); },
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
     'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
-    'save-block': el => saveBlock(el.dataset.n), sec: el => { UI.sec = el.dataset.s; render(); }, 'pv-more': () => { UI.pvl = (UI.pvl || 40) + 40; refreshProv(); },
+    'save-block': el => saveBlock(el.dataset.n),
+    alias: el => { const to = (prompt('Quel est le pseudo actuel de « ' + el.dataset.n + ' » ?') || '').trim(); if (!to) return; if (to.toLowerCase() === el.dataset.n.toLowerCase()) return toast('C\'est le même pseudo.'); emit('alias', { from: el.dataset.n, to }); commit('Pseudo associé : ' + el.dataset.n + ' → ' + to); },
+    'alias-del': el => { emit('alias_del', { from: el.dataset.n }); commit('Association retirée'); }, sec: el => { UI.sec = el.dataset.s; render(); }, 'pv-more': () => { UI.pvl = (UI.pvl || 40) + 40; refreshProv(); },
     'ev-pick': el => { UI.ev = el.dataset.id; render(); }, 'ev-new': () => evForm(null), 'ev-edit': el => evForm((S.events || []).find(x => x.id === el.dataset.id)), 'ev-save': el => evSave(el.dataset.id), 'ev-copy': evCopy,
     'ev-del': el => { if (!confirm('Supprimer cet event ?')) return; emit('event_del', { id: el.dataset.id }); UI.ev = null; commit('Event supprimé'); },
     'save-settings': () => { emit('settings', { maxStacks: Math.max(1, +val('s-max') || 108), coverDays: Math.max(1, +val('s-cover') || 5) }); commit('✅ Réglages enregistrés'); },

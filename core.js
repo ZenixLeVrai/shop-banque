@@ -236,7 +236,7 @@
   /* ---------- Partage : l'état (comptages, réappros, commandes) se reconstruit à partir d'un journal d'événements ---------- */
   function reduceEvents(events) {
     const ev = events.slice().sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const R = { settings: {}, blocks: Object.create(null), extra: [], refills: [], orders: [], events: [] };
+    const R = { settings: {}, blocks: Object.create(null), extra: [], refills: [], orders: [], events: [], aliases: Object.create(null) };
     const cst = v => (v == null || v === '' || isNaN(Number(v))) ? null : Math.max(0, Number(v));
     const ord = id => R.orders.find(x => x.id === id);
     for (const e of ev) {
@@ -257,6 +257,8 @@
           const x = { id: d.id, name: String(d.name || 'Event').slice(0, 60), start: st, end: en, metric: ['gold', 'qty', 'tx'].includes(d.metric) ? d.metric : 'gold',
             prizes: { b: pr(d.prizes && d.prizes.b), s: pr(d.prizes && d.prizes.s) }, excl: (Array.isArray(d.excl) ? d.excl : []).filter(v => typeof v === 'string' && v).map(v => v.slice(0, 40)).slice(0, 40), who };
           const i = R.events.findIndex(y => y.id === x.id); if (i >= 0) R.events[i] = x; else R.events.push(x); break; }
+        case 'alias': { const f = String(d.from || '').trim(), t = String(d.to || '').trim(); if (f && t && f.length <= 40 && t.length <= 40 && f.toLowerCase() !== t.toLowerCase()) R.aliases[f.toLowerCase()] = t; break; }
+        case 'alias_del': delete R.aliases[String(d.from || '').toLowerCase()]; break;
         case 'event_del': R.events = R.events.filter(y => y.id !== d.id); break;
         case 'extra': if (typeof d.n === 'string' && d.n && d.n.length < 100 && !R.extra.includes(d.n)) R.extra.push(d.n); break;
         case 'settings': { if (Array.isArray(d.catOrder)) R.settings.catOrder = d.catOrder.filter(x => typeof x === 'string').slice(0, 40);
