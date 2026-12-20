@@ -220,10 +220,23 @@
   ];
   function catOf(name) { const n = String(name).toLowerCase(); for (const [id, re] of CAT_RULES) if (re.test(n)) return id; return 'divers'; }
 
+  /* Classement d'un event : acheteur = joueur qui achète au shop (log « Vente »), vendeur = joueur qui vend au shop (log « Achat ») */
+  function eventRanking(logs, ev) {
+    const ex = new Set((ev.excl || []).map(s => s.toLowerCase())), B = new Map(), Sx = new Map(), all = new Set(); let tx = 0, gold = 0;
+    for (const l of logs) {
+      if (l.t < ev.start || l.t > ev.end || !l.p || ex.has(l.p.toLowerCase())) continue;
+      const m = l.ty === 'V' ? B : Sx; let r = m.get(l.p); if (!r) m.set(l.p, r = { name: l.p, g: 0, q: 0, n: 0 });
+      r.g += l.g; r.q += l.q; r.n++; all.add(l.p); tx++; gold += l.g;
+    }
+    const key = ev.metric === 'qty' ? 'q' : ev.metric === 'tx' ? 'n' : 'g';
+    const sort = m => Array.from(m.values()).sort((a, b) => b[key] - a[key] || b.g - a.g || b.n - a.n || a.name.localeCompare(b.name));
+    return { buyers: sort(B), sellers: sort(Sx), players: all.size, tx, gold, key };
+  }
+
   /* ---------- Partage : l'état (comptages, réappros, commandes) se reconstruit à partir d'un journal d'événements ---------- */
   function reduceEvents(events) {
     const ev = events.slice().sort((a, b) => (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const R = { settings: {}, blocks: Object.create(null), extra: [], refills: [], orders: [] };
+    const R = { settings: {}, blocks: Object.create(null), extra: [], refills: [], orders: [], events: [] };
     const cst = v => (v == null || v === '' || isNaN(Number(v))) ? null : Math.max(0, Number(v));
     const ord = id => R.orders.find(x => x.id === id);
     for (const e of ev) {
@@ -239,6 +252,12 @@
         case 'order_undo': { const o = ord(d.id); if (o) { o.rt = 0; R.refills = R.refills.filter(r => r.orderId !== o.id); } break; }
         case 'order_del': R.orders = R.orders.filter(x => x.id !== d.id); R.refills = R.refills.filter(r => r.orderId !== d.id); break;
         case 'cost': { const v = cst(d.cost), r = R.refills.find(x => x.id === d.id), o = ord(r && r.orderId ? r.orderId : d.id); if (r) r.cost = v; if (o) { o.cost = v; R.refills.forEach(x => { if (x.orderId === o.id) x.cost = v; }); } break; }
+        case 'event': { const st = Number(d.start), en = Number(d.end); if (!d.id || typeof d.id !== 'string' || !(st > 0) || !(en > st)) break;
+          const pr = a => Array.from({ length: 3 }, (_, i) => (a && typeof a[i] === 'string' ? a[i] : '').slice(0, 80));
+          const x = { id: d.id, name: String(d.name || 'Event').slice(0, 60), start: st, end: en, metric: ['gold', 'qty', 'tx'].includes(d.metric) ? d.metric : 'gold',
+            prizes: { b: pr(d.prizes && d.prizes.b), s: pr(d.prizes && d.prizes.s) }, excl: (Array.isArray(d.excl) ? d.excl : []).filter(v => typeof v === 'string' && v).map(v => v.slice(0, 40)).slice(0, 40), who };
+          const i = R.events.findIndex(y => y.id === x.id); if (i >= 0) R.events[i] = x; else R.events.push(x); break; }
+        case 'event_del': R.events = R.events.filter(y => y.id !== d.id); break;
         case 'extra': if (typeof d.n === 'string' && d.n && d.n.length < 100 && !R.extra.includes(d.n)) R.extra.push(d.n); break;
         case 'settings': { if (Array.isArray(d.catOrder)) R.settings.catOrder = d.catOrder.filter(x => typeof x === 'string').slice(0, 40);
           const ms = Number(d.maxStacks); if (ms >= 1 && ms <= 1000) R.settings.maxStacks = Math.round(ms);
@@ -249,6 +268,6 @@
   }
 
   root.Core = { DUB, DAY, autoStack, num, parseDate, parseCSV, parseLogs, groupByBlock, stackSizeOf,
-    autoThreshold, computeBlock, reduceEvents, CATS, catOf, analyze, bucketDays, dayKey, weekStart, firstSeen };
+    autoThreshold, computeBlock, reduceEvents, eventRanking, CATS, catOf, analyze, bucketDays, dayKey, weekStart, firstSeen };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

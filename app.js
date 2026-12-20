@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-19-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -47,7 +47,7 @@
   const syncOn = () => !!(SY.url && SY.code);
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   function persistEv() { lsSet('shopsite_events', EV); lsSet('shopsite_outbox', Array.from(OUT)); }
-  function rebuild() { const R = C.reduceEvents(EV); S.blocks = R.blocks; S.extra = R.extra; S.refills = R.refills; S.orders = R.orders; S.settings = Object.assign({}, DEF().settings, { csvUrl: S.settings.csvUrl }, R.settings); }
+  function rebuild() { const R = C.reduceEvents(EV); S.blocks = R.blocks; S.extra = R.extra; S.refills = R.refills; S.orders = R.orders; S.events = R.events; S.settings = Object.assign({}, DEF().settings, { csvUrl: S.settings.csvUrl }, R.settings); }
   function emit(type, d) {
     const ev = { id: newId(), ts: Date.now(), who: SY.who || '', type, d }; EV.push(ev); OUT.add(ev.id); return ev;
   }
@@ -188,6 +188,7 @@
     accueil: ['Accueil', 'Le résumé de ton shop en un coup d\'œil'], stock: ['Stock', 'Combien il reste de chaque bloc'],
     inventaire: ['Faire l\'inventaire', 'Note ce que tu as compté dans les coffres'], commande: ['À commander', 'Ce qu\'il faut remettre en rayon'],
     profil: ['Profil', 'Tout savoir sur un joueur ou un bloc'], stats: ['Statistiques', 'Ventes, achats, joueurs, heures d\'affluence'], recherche: ['Recherche', 'Retrouve n\'importe quelle transaction'],
+    event: ['Event', 'Concours : les meilleurs acheteurs et vendeurs d\'une période'],
     reglages: ['Réglages', 'Charger les données, sauvegarder, personnaliser']
   };
   let cur = 'accueil';
@@ -216,9 +217,9 @@
   P.accueil.after = () => { if (!ALL) return; const L = ALL.dayList.slice(-30); mk('c-home', 'bar', { labels: L.map(d => d.k.slice(5)), datasets: [{ label: 'Ventes', data: L.map(d => Math.round(d.v)), backgroundColor: G }, { label: 'Achats', data: L.map(d => Math.round(d.a)), backgroundColor: O }] }, { unit: ' g' }); };
 
   function feed() {
-    const L = EV.filter(x => ['block', 'refill', 'order', 'order_recv', 'order_undo', 'order_del', 'refill_del', 'extra'].includes(x.type)).sort((a, b) => b.ts - a.ts).slice(0, 10);
+    const L = EV.filter(x => ['block', 'refill', 'order', 'order_recv', 'order_undo', 'order_del', 'refill_del', 'extra', 'event', 'event_del'].includes(x.type)).sort((a, b) => b.ts - a.ts).slice(0, 10);
     const txt = x => { const d = x.d || {}, o = S.orders.find(y => y.id === d.id);
-      switch (x.type) { case 'block': return 'count' in d && d.count !== null ? `a compté <b>${bn(d.n)}</b> : ${fmt(d.count)}` : `a modifié <b>${bn(d.n)}</b>`; case 'refill': return `a réapprovisionné <b>${bn(d.bloc)}</b> (+${fmt(d.q)})`; case 'order': return `a commandé <b>${bn(d.bloc)}</b> (${fmt(d.q)})`; case 'order_recv': return `a reçu la commande de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_undo': return `a annulé la réception de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_del': return 'a supprimé une commande'; case 'refill_del': return 'a supprimé un réapprovisionnement'; case 'extra': return `a ajouté le bloc <b>${bn(d.n)}</b>`; } return ''; };
+      switch (x.type) { case 'block': return 'count' in d && d.count !== null ? `a compté <b>${bn(d.n)}</b> : ${fmt(d.count)}` : `a modifié <b>${bn(d.n)}</b>`; case 'refill': return `a réapprovisionné <b>${bn(d.bloc)}</b> (+${fmt(d.q)})`; case 'order': return `a commandé <b>${bn(d.bloc)}</b> (${fmt(d.q)})`; case 'order_recv': return `a reçu la commande de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_undo': return `a annulé la réception de <b>${e(o ? o.bloc : '?')}</b>`; case 'order_del': return 'a supprimé une commande'; case 'refill_del': return 'a supprimé un réapprovisionnement'; case 'extra': return `a ajouté le bloc <b>${bn(d.n)}</b>`; case 'event': return `a configuré l'event <b>${e(d.name)}</b>`; case 'event_del': return 'a supprimé un event'; } return ''; };
     return `<div class="card mt"><h2>👥 Activité de l'équipe</h2><p class="hint">Les actions de tous ceux qui utilisent le site.</p>${L.length ? L.map(x => `<div class="urgent"><div class="sp"><b>${e(x.who || 'Quelqu\'un')}</b> ${txt(x)}</div><span class="muted">${dFmt(x.ts)}</span></div>`).join('') : '<div class="empty">Rien pour le moment.</div>'}</div>`;
   }
 
@@ -551,6 +552,67 @@
     $('#sf').onchange = ev => { UI.from = ev.target.value; UI.page = 0; searchRows(); }; $('#sto').onchange = ev => { UI.to = ev.target.value; UI.page = 0; searchRows(); }; };
 
   /* --- Réglages --- */
+
+  /* ---------- Event : concours acheteurs / vendeurs sur une période ---------- */
+  const PARIS = { timeZone: 'Europe/Paris' };
+  const dP = t => new Date(t).toLocaleString('fr-FR', Object.assign({ day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }, PARIS));
+  const dPd = t => new Date(t).toLocaleDateString('fr-FR', Object.assign({ day: 'numeric', month: 'long', year: 'numeric' }, PARIS));
+  const inP = t => { const p = {}; new Intl.DateTimeFormat('en-CA', Object.assign({ year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, PARIS)).formatToParts(new Date(t)).forEach(x => p[x.type] = x.value); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; };
+  const evState = ev => { const n = Date.now(); return n < ev.start ? 'soon' : n > ev.end ? 'done' : 'live'; };
+  const EV_LBL = { soon: 'À venir', live: 'En cours', done: 'Terminé' };
+  const EV_METRIC = { gold: ['Or échangé', 'g'], qty: ['Quantité de blocs', 'blocs'], tx: ['Nombre de transactions', 'transactions'] };
+  const evVal = (r, k) => k === 'g' ? gold(r.g) : k === 'q' ? fmt(r.q) + ' blocs' : fmt(r.n) + ' transaction' + (r.n > 1 ? 's' : '');
+  const evSel = () => { const L = (S.events || []).slice().sort((a, b) => b.start - a.start); return L.find(x => x.id === UI.ev) || L.find(x => evState(x) === 'live') || L.find(x => evState(x) === 'soon') || L[0] || null; };
+  let EVR = null;
+  const evRank = ev => { const k = ev.id + '|' + LK + '|' + ev.start + ev.end + ev.metric + ev.excl.join(); if (!EVR || EVR.k !== k) EVR = { k, r: C.eventRanking(LOGS, ev) }; return EVR.r; };
+  const MEDAL = ['#e0a419', '#aab3ad', '#b87333'];
+  function podium(title, sub, list, key, prizes) {
+    const rows = list.slice(0, 3).map((r, i) => `<div class="pod p${i + 1}"><span class="rk" style="--m:${MEDAL[i]}">${i + 1}</span><div class="sp"><button class="plink" data-player="${e(r.name)}">${e(r.name)}</button><span class="sub">${evVal(r, key)}${key !== 'g' ? ' · ' + gold(r.g) : ''}</span></div>${prizes[i] ? `<span class="prize">${e(prizes[i])}</span>` : ''}</div>`).join('');
+    const rest = list.slice(3, 10);
+    return `<div class="card"><h2>${title}</h2><p class="hint">${sub}</p>${rows || '<div class="empty">Personne pour le moment.</div>'}
+      ${rest.length ? `<table class="tbl mt"><tbody>${rest.map((r, i) => `<tr><td class="num" style="width:36px">${i + 4}</td><td><button class="plink" data-player="${e(r.name)}">${e(r.name)}</button></td><td class="num">${evVal(r, key)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+  }
+  P.event = () => {
+    const ev = evSel(), L = (S.events || []).slice().sort((a, b) => b.start - a.start);
+    const bar = `<div class="row"><div class="pills">${L.map(x => `<button class="pill ${ev && ev.id === x.id ? 'on' : ''}" data-act="ev-pick" data-id="${e(x.id)}">${e(x.name)}</button>`).join('')}</div><span class="sp"></span><button class="btn primary" data-act="ev-new">Créer un event</button></div>`;
+    if (!ev) return bar + `<div class="card mt"><div class="empty"><b>Aucun event pour le moment.</b><br>Crée un concours : tu choisis les dates, les lots, et le site calcule tout seul le top 3 des acheteurs et des vendeurs.</div></div>`;
+    if (!LOGS.length) return bar + hero();
+    const R = evRank(ev), st = evState(ev), now = Date.now(), left = st === 'soon' ? ev.start - now : ev.end - now, days = Math.floor(left / DAY), hrs = Math.floor(left % DAY / 3600000);
+    const when = st === 'soon' ? `Commence dans ${days ? days + ' j ' : ''}${hrs} h` : st === 'live' ? `Se termine dans ${days ? days + ' j ' : ''}${hrs} h` : 'Terminé';
+    const late = st !== 'soon' && LAST < Math.min(now, ev.end) - 6 * 3600000 ? `<div class="callout warn mt">Les données du shop s'arrêtent le <b>${dFmt(LAST)}</b> : le classement n'est peut-être pas à jour.</div>` : '';
+    return bar + `<div class="card mt"><div class="row"><div class="sp"><h2 style="font-size:22px;margin:0">${e(ev.name)}</h2><p class="muted" style="margin-top:2px">Du ${dP(ev.start)} au ${dP(ev.end)} (heure de Paris)</p></div><span class="tag ${st === 'live' ? 'ok' : st === 'soon' ? 'watch' : 'todo'}">${EV_LBL[st]}</span><button class="btn sm" data-act="ev-copy">Copier pour Discord</button><button class="btn sm" data-act="ev-edit" data-id="${e(ev.id)}">Modifier</button><button class="btn sm danger" data-act="ev-del" data-id="${e(ev.id)}">Supprimer</button></div>
+      <p class="hint" style="margin:10px 0 0">Classement par <b>${EV_METRIC[ev.metric][0].toLowerCase()}</b>.${ev.excl.length ? ' Exclus : ' + e(ev.excl.join(', ')) + '.' : ''} ${when}.</p></div>
+    <div class="grid g4 mt"><div class="card kpi green"><small>Participants</small><b>${fmt(R.players)}</b><span>joueurs différents</span></div><div class="card kpi gold"><small>Or échangé</small><b>${gold(R.gold)}</b><span>pendant l'event</span></div><div class="card kpi violet"><small>Transactions</small><b>${fmt(R.tx)}</b><span>achats et ventes</span></div><div class="card kpi grey"><small>${st === 'live' ? 'Temps restant' : st === 'soon' ? 'Début dans' : 'Durée'}</small><b>${st === 'done' ? Math.round((ev.end - ev.start) / DAY) + ' j' : (days ? days + ' j ' : '') + hrs + ' h'}</b><span>${st === 'done' ? 'event terminé' : 'avant ' + (st === 'live' ? 'la fin' : 'le début')}</span></div></div>${late}
+    <div class="grid g2 mt">${podium('Meilleurs acheteurs', 'Les joueurs qui ont le plus acheté au shop.', R.buyers, R.key, ev.prizes.b)}${podium('Meilleurs vendeurs', 'Les joueurs qui ont le plus vendu au shop.', R.sellers, R.key, ev.prizes.s)}</div>`;
+  };
+  function evForm(ev) {
+    const nx = new Date(), y = nx.getMonth() === 11 ? nx.getFullYear() + 1 : nx.getFullYear(), m = (nx.getMonth() + 1) % 12, last = new Date(y, m + 1, 0).getDate(), p2 = n => String(n).padStart(2, '0'), MN = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+    const d = ev || { name: 'Event de ' + MN[m], metric: 'gold', prizes: { b: [], s: [] }, excl: [] };
+    const sv = ev ? inP(ev.start) : `${y}-${p2(m + 1)}-01T00:00`, evv = ev ? inP(ev.end) : `${y}-${p2(m + 1)}-${p2(last)}T23:59`;
+    const pz = (k, i) => e((d.prizes[k] || [])[i] || '');
+    modal(`<h2>${ev ? 'Modifier l\'event' : 'Créer un event'}</h2>
+      <label class="f">Nom</label><input class="field" id="ev-n" maxlength="60" value="${e(d.name)}">
+      <div class="grid g2"><div><label class="f">Début <small>(heure de Paris)</small></label><input class="field" type="datetime-local" id="ev-s" value="${sv}"></div><div><label class="f">Fin <small>(incluse)</small></label><input class="field" type="datetime-local" id="ev-e" value="${evv}"></div></div>
+      <label class="f">Le classement se fait sur</label><select class="field" id="ev-m">${Object.entries(EV_METRIC).map(([k, v]) => `<option value="${k}" ${d.metric === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+      <div class="grid g2"><div><label class="f">Lots des acheteurs <small>(facultatif)</small></label>${[0, 1, 2].map(i => `<input class="field" style="margin-bottom:6px" id="ev-b${i}" maxlength="80" placeholder="${i + 1}${i ? 'e' : 'er'} : ex. 64 diamants" value="${pz('b', i)}">`).join('')}</div>
+      <div><label class="f">Lots des vendeurs <small>(facultatif)</small></label>${[0, 1, 2].map(i => `<input class="field" style="margin-bottom:6px" id="ev-s${i}" maxlength="80" placeholder="${i + 1}${i ? 'e' : 'er'} : ex. 64 diamants" value="${pz('s', i)}">`).join('')}</div></div>
+      <label class="f">Joueurs exclus du classement <small>(séparés par des virgules, ex. le staff)</small></label><input class="field" id="ev-x" value="${e(d.excl.join(', '))}">
+      <p class="hint mt">Acheteur = joueur qui achète au shop. Vendeur = joueur qui vend au shop.</p>
+      <div class="dlg-foot"><button type="button" class="btn" data-act="close">Annuler</button><button type="button" class="btn primary" data-act="ev-save" data-id="${ev ? e(ev.id) : ''}">${ev ? 'Enregistrer' : 'Créer l\'event'}</button></div>`);
+  }
+  function evSave(id) {
+    const n = val('ev-n').trim(), s = C.parseDate(val('ev-s').replace('T', ' ') + ':00'), en = C.parseDate(val('ev-e').replace('T', ' ') + ':00') + 59999;
+    if (!n) return toast('Donne un nom à l\'event.'); if (!s || !en) return toast('Choisis une date de début et de fin.'); if (en <= s) return toast('La fin doit être après le début.');
+    const pr = k => [0, 1, 2].map(i => val('ev-' + k + i).trim());
+    const eid = id || newId(); emit('event', { id: eid, name: n, start: s, end: en, metric: val('ev-m'), prizes: { b: pr('b'), s: pr('s') }, excl: val('ev-x').split(',').map(x => x.trim()).filter(Boolean) });
+    UI.ev = eid; commit(id ? 'Event modifié' : 'Event créé');
+  }
+  function evCopy() {
+    const ev = evSel(); if (!ev) return; const R = evRank(ev), k = R.key, st = evState(ev), M = ['🥇', '🥈', '🥉'];
+    const blk = (t, l, pz) => `**${t}**\n` + (l.slice(0, 3).map((r, i) => `${M[i]} ${r.name} : ${evVal(r, k)}${pz[i] ? ' → ' + pz[i] : ''}`).join('\n') || 'Personne pour le moment');
+    copy(`🏆 **${ev.name}** (${dPd(ev.start)} au ${dPd(ev.end)})\n${st === 'done' ? 'Classement final' : st === 'soon' ? 'Commence bientôt' : 'Classement au ' + dP(Date.now())}\n\n${blk('Meilleurs acheteurs', R.buyers, ev.prizes.b)}\n\n${blk('Meilleurs vendeurs', R.sellers, ev.prizes.s)}`); toast('Classement copié, prêt à coller dans Discord');
+  }
+
   P.reglages = () => `<div class="grid g2"><div class="card"><h2>📥 Données (logs)</h2>
     <p class="hint">${LOGS.length ? `${fmt(LOGS.length)} transactions chargées (${S.meta.source || '?'}, le ${dFmt(S.meta.loadedAt)}). Dernière : ${dFmt(LAST)}.` : 'Aucune donnée chargée.'}</p>
     <div class="hero" id="drop" style="padding:22px"><p style="margin:0 0 10px">Dépose ton fichier <b>.csv</b> ici</p><button class="btn primary" data-act="pick">Choisir un fichier</button></div>
@@ -644,6 +706,8 @@
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
     'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
     'save-block': el => saveBlock(el.dataset.n),
+    'ev-pick': el => { UI.ev = el.dataset.id; render(); }, 'ev-new': () => evForm(null), 'ev-edit': el => evForm((S.events || []).find(x => x.id === el.dataset.id)), 'ev-save': el => evSave(el.dataset.id), 'ev-copy': evCopy,
+    'ev-del': el => { if (!confirm('Supprimer cet event ?')) return; emit('event_del', { id: el.dataset.id }); UI.ev = null; commit('Event supprimé'); },
     'save-settings': () => { emit('settings', { maxStacks: Math.max(1, +val('s-max') || 108), coverDays: Math.max(1, +val('s-cover') || 5) }); commit('✅ Réglages enregistrés'); },
     'add-block': () => { const n = val('nb').trim(); if (!n) return; if (!resOf(n)) emit('extra', { n }); commit('✅ Bloc ajouté'); },
     rename: () => askName(true),

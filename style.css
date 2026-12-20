@@ -114,6 +114,12 @@ label.f{display:block;font-weight:600;font-size:13.5px;margin:12px 0 4px}label.f
 .urgent{display:flex;align-items:center;gap:14px;padding:11px 4px;border-bottom:1px solid var(--border)}
 .urgent:last-child{border:0}.urgent .bar{width:120px}
 
+.pod{display:flex;align-items:center;gap:14px;padding:10px 12px;border:2px solid var(--border);border-radius:var(--r);margin-bottom:8px;background:var(--surface2)}
+.pod.p1{border-color:var(--ink);box-shadow:4px 4px 0 var(--gold);padding:14px 12px;background:var(--surface)}
+.pod .rk{flex:none;width:38px;height:38px;display:grid;place-items:center;background:var(--m);color:#171b19;font-family:var(--px);font-weight:700;font-size:22px;border-radius:3px}
+.pod.p1 .rk{width:46px;height:46px;font-size:28px}
+.pod .prize{flex:none;max-width:42%;text-align:right;font-weight:700;font-size:13.5px}
+.plink{background:none;border:0;padding:0;font-weight:700;font-size:16px;cursor:pointer;text-align:left}.plink:hover{color:var(--primary);text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
 /* Graphiques */
 .chart{position:relative;height:290px}.chart.tall{height:380px}.chart.short{height:230px}
 .heat{display:grid;grid-template-columns:44px repeat(24,1fr);gap:3px;font-size:11px;color:var(--muted)}
