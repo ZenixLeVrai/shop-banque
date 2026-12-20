@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-d';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-e';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -425,9 +425,10 @@
         if (!j.players) { PLST.err = 'oldscript'; break; }
         const c = Date.now(); let n = 0; for (const k in j.players) { PL[k] = Object.assign({ c }, j.players[k]); n++; }
         PLST.got = want.filter(x => PL[x.toLowerCase()]).length; refreshProv();
+        if (j.api === 'limite') { PLST.err = ''; await new Promise(ok => setTimeout(ok, 20000)); continue; }
         if (j.api) { PLST.err = j.api; break; }
         if (!n) break; if (!j.pending) break;
-        await new Promise(ok => setTimeout(ok, j.api ? 15000 : 1500));
+        await new Promise(ok => setTimeout(ok, 300));
       }
     } catch (_) { PLST.err = PLST.err || 'reseau'; }
     PLST.busy = false; plSave(); refreshProv();
@@ -442,7 +443,7 @@
     const status = !syncOn() ? 'Le partage en équipe est nécessaire pour cette section.' : msg ? `<div class="callout warn">${msg}</div>` : PLST.busy ? `Récupération des infos… ${fmt(PLST.got || 0)} / ${fmt(PLST.total || 0)} joueurs` : '';
     if (!known.length) return (status ? `<p class="hint">${status}</p>` : '') + (PLST.busy || msg ? '' : '<div class="empty">Les infos des joueurs arrivent…</div>');
     const na = new Map(), tw = new Map(); let spendAll = 0;
-    for (const p of list) { const x = p.x && p.x.f ? p.x : null, nn = x ? (x.na || 'Sans nation') : 'Introuvables', tt = x && x.v ? x.v + (x.na ? ' (' + x.na + ')' : '') : null;
+    for (const p of list) { const x = p.x && p.x.f ? p.x : null, nn = x ? (x.na || 'Sans nation') : (p.x ? 'Introuvables' : 'En attente'), tt = x && x.v ? x.v + (x.na ? ' (' + x.na + ')' : '') : null;
       const r = na.get(nn) || na.set(nn, { name: nn, n: 0, v: 0, a: 0 }).get(nn); r.n++; r.v += p.v; r.a += p.a; spendAll += p.v;
       if (tt) { const q = tw.get(tt) || tw.set(tt, { name: tt, n: 0, v: 0, a: 0 }).get(tt); q.n++; q.v += p.v; q.a += p.a; } }
     const grp = (m, lim, lab) => { const L = Array.from(m.values()).sort((a, b) => b.v - a.v || b.n - a.n).slice(0, lim); return `<table class="tbl"><thead><tr><th>${lab}</th><th class="num">Joueurs</th><th class="num">Achète au shop</th><th class="num">Vend au shop</th><th style="width:20%">Part des achats</th></tr></thead><tbody>${L.map(r => `<tr><td><b>${e(r.name)}</b></td><td class="num">${fmt(r.n)}</td><td class="num">${gold(r.v)}</td><td class="num">${gold(r.a)}</td><td><div class="bar"><i style="width:${spendAll ? Math.max(2, Math.round(r.v / spendAll * 100)) : 0}%"></i></div></td></tr>`).join('')}</tbody></table>`; };
