@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-21-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-21-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -119,7 +119,10 @@
     f.innerHTML = h;
     if (sl) sl.innerHTML = (LOGS.length ? `Données jusqu'au ${dShort(LAST)} à ${hhmm(LAST)}` : 'Aucune donnée') + (LASTSYNC ? ` · 🔄 ${hhmm(LASTSYNC)}` : '') + (syncOn() ? (syncState.ok === false ? ' · ⚠️ partage' : ' · 👥') : '');
   }
-  function softRender() { if (busy()) { const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
+  let DEFER = false;
+  function softRender() { if (busy()) { DEFER = true; const c = counts(), nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order; return; } render(); }
+  /* des données sont arrivées pendant que tu tapais ou qu'une fenêtre était ouverte : on met la page à jour dès que c'est fini */
+  setInterval(() => { if (DEFER && !busy()) render(); }, 1500);
 
   /* ---------- Données calculées ---------- */
   let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map(), PL = {}, EVR = null, ALSIG = '', LK = '', LKL = null, STA = {};
@@ -830,6 +833,7 @@
 
   /* ---------- Affichage ---------- */
   function render() {
+    DEFER = false;
     killCharts(); const c = counts(), pg = P[cur] ? cur : 'accueil';
     $('#title').textContent = TITLES[pg][0]; $('#subtitle').textContent = TITLES[pg][1]; document.title = TITLES[pg][0] + ' — Banque de France';
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === pg));
