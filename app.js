@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-20-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -394,7 +394,8 @@
     <div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div></div>
     <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il y a de transactions.</p>${heat(A)}</div>
     <div class="grid g2 mt"><div class="card"><h2>📦 Les blocs les plus vendus (quantité)</h2>${tbl(Array.from(A.blocks.values()).sort((a, b) => b.qv - a.qv).slice(0, 15), 'block')}</div>
-    <div class="card"><h2>👥 Joueurs qui vendent le plus au shop</h2><p class="hint">Ils t'apportent des blocs (achats du shop).</p>${tbl(Array.from(A.players.values()).sort((a, b) => b.a - a.a).slice(0, 15), 'player', 'a')}</div></div>`;
+    <div class="card"><h2>👥 Joueurs qui vendent le plus au shop</h2><p class="hint">Ils t'apportent des blocs (achats du shop).</p>${tbl(Array.from(A.players.values()).sort((a, b) => b.a - a.a).slice(0, 15), 'player', 'a')}</div></div>
+    <div class="card mt"><h2>Provenance des joueurs</h2><p class="hint">Nation, ville et ancienneté des joueurs qui ont acheté ou vendu sur la période choisie (données du serveur EarthMC).</p><div id="prov">${provInner()}</div></div>`;
   };
   function tbl(rows, kind, f) {
     f = f || 'v'; return `<table class="tbl"><thead><tr><th>${kind === 'block' ? 'Bloc' : 'Joueur'}</th><th class="num">${kind === 'block' ? 'Quantité' : 'Or'}</th><th class="num">${kind === 'block' ? 'Or' : 'Transactions'}</th></tr></thead><tbody>${rows.map(r => `<tr><td><span class="name" data-${kind}="${e(r.name)}">${bn(r.name)}</span></td><td class="num">${kind === 'block' ? fmt(r.qv) : gold(r[f])}</td><td class="num">${kind === 'block' ? gold(r.v) : fmt(r.n)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">—</td></tr>'}</tbody></table>`;
@@ -405,8 +406,59 @@
     A.heat.forEach((row, w) => { h += `<div class="h" style="justify-content:start">${D[w]}</div>` + row.map((v, i) => `<div title="${D[w]} ${i}h : ${v} transactions" style="background:rgba(45,110,223,${v ? 0.08 + 0.92 * v / mx : 0.04})"></div>`).join(''); });
     return h + '</div>';
   }
+
+  /* ---------- Provenance des joueurs (API EarthMC, via le script Google : la clé n'est jamais dans le site) ---------- */
+  let PL = {}, PLST = { busy: false, err: '', tried: false }, PLLOAD = false;
+  const PLTTL = 6 * 3600 * 1000;
+  async function plLoad() { if (PLLOAD) return; PLLOAD = true; const s = await IDB.get('players'); if (s && s.m) PL = s.m; }
+  const plSave = () => IDB.set('players', { m: PL });
+  async function ensurePlayers() {
+    await plLoad(); if (PLST.busy || !syncOn() || !ALL) return;
+    const now = Date.now(), want = Array.from(ALL.players.keys()).filter(n => { const x = PL[n.toLowerCase()]; return !x || now - (x.c || 0) > PLTTL; });
+    if (!want.length) return; PLST = { busy: true, err: '', tried: true, total: want.length, got: 0 };
+    try {
+      for (let it = 0; it < 60; it++) {
+        const todo = want.filter(n => { const x = PL[n.toLowerCase()]; return !x || now - (x.c || 0) > PLTTL; }).slice(0, 400); if (!todo.length) break;
+        const r = await fetch(SY.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ code: SY.code, players: todo }) });
+        const j = await r.json(); if (j.error) throw new Error('code');
+        if (!j.players) { PLST.err = 'oldscript'; break; }
+        const c = Date.now(); let n = 0; for (const k in j.players) { PL[k] = Object.assign({ c }, j.players[k]); n++; }
+        PLST.got = want.filter(x => PL[x.toLowerCase()]).length; refreshProv();
+        if (j.api) { PLST.err = j.api; break; }
+        if (!n) break; if (!j.pending) break;
+        await new Promise(ok => setTimeout(ok, j.api ? 15000 : 1500));
+      }
+    } catch (_) { PLST.err = PLST.err || 'reseau'; }
+    PLST.busy = false; plSave(); refreshProv();
+  }
+  const ancien = t => { if (!t) return '—'; const m = Math.max(0, Math.floor((Date.now() - t) / 2629800000)), y = Math.floor(m / 12), r = m % 12; return y ? y + ' an' + (y > 1 ? 's' : '') + (r ? ' ' + r + ' mois' : '') : r ? r + ' mois' : 'moins d\'un mois'; };
+  const ilya = t => { if (!t) return '—'; const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? 'aujourd\'hui' : d < 31 ? 'il y a ' + d + ' j' : d < 365 ? 'il y a ' + Math.floor(d / 30) + ' mois' : 'il y a ' + Math.floor(d / 365) + ' an' + (d >= 730 ? 's' : ''); };
+  const PV_SORT = { old: 'Plus anciens d\'abord', new: 'Plus récents d\'abord', spend: 'Ceux qui achètent le plus', sell: 'Ceux qui vendent le plus', seen: 'Dernière connexion', az: 'Nom (A → Z)' };
+  function provInner() {
+    if (!LOGS.length) return '<div class="empty">Pas encore de données.</div>';
+    const A = analyzeP(), list = Array.from(A.players.values()).map(p => Object.assign({ x: PL[p.name.toLowerCase()] }, p)), known = list.filter(p => p.x && p.x.f);
+    const msg = { nokey: 'La clé API n\'est pas encore enregistrée dans le script Google (Paramètres du projet → Propriétés du script → <b>EMC_KEY</b>).', cle: 'L\'API refuse la clé : vérifie qu\'elle est bien copiée dans la propriété EMC_KEY du script.', limite: 'Limite de requêtes atteinte : on réessaiera tout seul plus tard.', erreur: 'L\'API EarthMC ne répond pas bien pour le moment, on réessaiera.', reseau: 'Le script Google ne répond pas, on réessaiera.', oldscript: 'Le script Google doit être mis à jour (nouvelle version du fichier).' }[PLST.err] || '';
+    const status = !syncOn() ? 'Le partage en équipe est nécessaire pour cette section.' : msg ? `<div class="callout warn">${msg}</div>` : PLST.busy ? `Récupération des infos… ${fmt(PLST.got || 0)} / ${fmt(PLST.total || 0)} joueurs` : '';
+    if (!known.length) return (status ? `<p class="hint">${status}</p>` : '') + (PLST.busy || msg ? '' : '<div class="empty">Les infos des joueurs arrivent…</div>');
+    const na = new Map(), tw = new Map(); let spendAll = 0;
+    for (const p of list) { const x = p.x && p.x.f ? p.x : null, nn = x ? (x.na || 'Sans nation') : 'Introuvables', tt = x && x.v ? x.v + (x.na ? ' (' + x.na + ')' : '') : null;
+      const r = na.get(nn) || na.set(nn, { name: nn, n: 0, v: 0, a: 0 }).get(nn); r.n++; r.v += p.v; r.a += p.a; spendAll += p.v;
+      if (tt) { const q = tw.get(tt) || tw.set(tt, { name: tt, n: 0, v: 0, a: 0 }).get(tt); q.n++; q.v += p.v; q.a += p.a; } }
+    const grp = (m, lim, lab) => { const L = Array.from(m.values()).sort((a, b) => b.v - a.v || b.n - a.n).slice(0, lim); return `<table class="tbl"><thead><tr><th>${lab}</th><th class="num">Joueurs</th><th class="num">Achète au shop</th><th class="num">Vend au shop</th><th style="width:20%">Part des achats</th></tr></thead><tbody>${L.map(r => `<tr><td><b>${e(r.name)}</b></td><td class="num">${fmt(r.n)}</td><td class="num">${gold(r.v)}</td><td class="num">${gold(r.a)}</td><td><div class="bar"><i style="width:${spendAll ? Math.max(2, Math.round(r.v / spendAll * 100)) : 0}%"></i></div></td></tr>`).join('')}</tbody></table>`; };
+    const nats = Array.from(new Set(known.map(p => p.x.na || 'Sans nation'))).sort((a, b) => a.localeCompare(b)), nat = nats.includes(UI.pvn) ? UI.pvn : 'all';
+    let rows = nat === 'all' ? known : known.filter(p => (p.x.na || 'Sans nation') === nat);
+    const K = { old: p => p.x.r || Infinity, new: p => -(p.x.r || 0), spend: p => -p.v, sell: p => -p.a, seen: p => -(p.x.l || 0), az: p => p.name.toLowerCase() };
+    const sk = UI.pvs in K ? UI.pvs : 'old'; rows = rows.slice().sort((a, b) => { const x = K[sk](a), y = K[sk](b); return x < y ? -1 : x > y ? 1 : 0; });
+    const lim = UI.pvl || 40;
+    return `${status ? `<p class="hint">${status}</p>` : ''}<h3 style="margin-bottom:8px">Nations</h3><div class="scroll" style="max-height:none">${grp(na, 10, 'Nation')}</div><h3 style="margin:22px 0 8px">Villes</h3><div class="scroll" style="max-height:none">${grp(tw, 10, 'Ville')}</div>
+    <h3 style="margin:22px 0 8px">Les joueurs un par un</h3><div class="row" style="margin-bottom:10px"><select id="pv-s">${Object.entries(PV_SORT).map(([k, v]) => `<option value="${k}" ${sk === k ? 'selected' : ''}>${v}</option>`).join('')}</select><select id="pv-n"><option value="all">Toutes les nations</option>${nats.map(n => `<option ${nat === n ? 'selected' : ''}>${e(n)}</option>`).join('')}</select><span class="muted">${fmt(rows.length)} joueur${rows.length > 1 ? 's' : ''}${list.length > known.length ? ' · ' + fmt(list.length - known.length) + ' sans info (pseudo changé ou en attente)' : ''}</span></div>
+    <div class="scroll" style="max-height:520px"><table class="tbl"><thead><tr><th>Joueur</th><th>Nation</th><th>Ville</th><th>Inscrit depuis</th><th>Dernière connexion</th><th class="num">Achète au shop</th><th class="num">Vend au shop</th></tr></thead><tbody>${rows.slice(0, lim).map(p => `<tr><td><span class="name" data-player="${e(p.name)}">${e(p.name)}</span></td><td>${e(p.x.na || '—')}</td><td>${e(p.x.v || '—')}</td><td>${ancien(p.x.r)}<span class="sub">${p.x.r ? dShort(p.x.r) : ''}</span></td><td>${ilya(p.x.l)}</td><td class="num">${gold(p.v)}</td><td class="num">${gold(p.a)}</td></tr>`).join('')}</tbody></table></div>${rows.length > lim ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="pv-more">Voir 40 de plus</button></div>` : ''}`;
+  }
+  function refreshProv() { const el = $('#prov'); if (!el || cur !== 'stats') return; const a = document.activeElement, keep = a && a.id; el.innerHTML = provInner(); bindProv(); if (keep && $('#' + keep)) $('#' + keep).focus(); }
+  function bindProv() { const s = $('#pv-s'), n = $('#pv-n'); if (s) s.onchange = () => { UI.pvs = s.value; UI.pvl = 40; refreshProv(); }; if (n) n.onchange = () => { UI.pvn = n.value; UI.pvl = 40; refreshProv(); }; }
+
   P.stats.after = () => {
-    if (!LOGS.length) return; const A = analyzeP();
+    if (!LOGS.length) return; const A = analyzeP(); bindProv(); plLoad().then(() => { refreshProv(); ensurePlayers(); });
     { const RD = new Map(), from = periodFrom(); S.refills.forEach(f => { if (f.cost && f.t >= from) { const k = C.dayKey(f.t); RD.set(k, (RD.get(k) || 0) + f.cost); } });
       const ks = Array.from(new Set(A.dayList.map(d => d.k).concat(Array.from(RD.keys())))).sort(), dd = k => A.days.get(k) || { v: 0, a: 0 }; let cum = 0;
       mk('c-day', 'line', { labels: ks.map(k => k.slice(5)), datasets: [{ label: 'Ventes', data: ks.map(k => Math.round(dd(k).v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .3, pointRadius: 0 }, { label: 'Achats', data: ks.map(k => Math.round(dd(k).a)), borderColor: O, tension: .3, pointRadius: 0 }, { label: 'Réappros', data: ks.map(k => Math.round(RD.get(k) || 0)), borderColor: '#c2432f', tension: .3, pointRadius: 0 }] }, { unit: ' g' });
@@ -705,7 +757,7 @@
     'add-refill': () => { const k = val('rf-u') === 's' ? (resOf(val('rf-b')) || {}).stack || 64 : 1; addRefill(val('rf-b'), Number(val('rf-q')) * k, val('rf-n'), val('rf-c')); },
     'quick-refill': el => addRefill(el.dataset.n, +el.dataset.q, 'Rempli depuis la liste'),
     'del-refill': el => { emit('refill_del', { id: el.dataset.id }); commit(); },
-    'save-block': el => saveBlock(el.dataset.n),
+    'save-block': el => saveBlock(el.dataset.n), 'pv-more': () => { UI.pvl = (UI.pvl || 40) + 40; refreshProv(); },
     'ev-pick': el => { UI.ev = el.dataset.id; render(); }, 'ev-new': () => evForm(null), 'ev-edit': el => evForm((S.events || []).find(x => x.id === el.dataset.id)), 'ev-save': el => evSave(el.dataset.id), 'ev-copy': evCopy,
     'ev-del': el => { if (!confirm('Supprimer cet event ?')) return; emit('event_del', { id: el.dataset.id }); UI.ev = null; commit('Event supprimé'); },
     'save-settings': () => { emit('settings', { maxStacks: Math.max(1, +val('s-max') || 108), coverDays: Math.max(1, +val('s-cover') || 5) }); commit('✅ Réglages enregistrés'); },
