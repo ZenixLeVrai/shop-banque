@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-20-i';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-21-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -209,6 +209,7 @@
     const day = ALL.dayList.slice(-1)[0];
     return `<div class="grid g5">${k('red', 'À commander', c.order, 'sous le seuil', 'order')}${k('orange', 'À surveiller', c.watch, 'bientôt bas', 'watch')}${k('green', 'Stock OK', c.ok, 'rien à faire', 'ok')}${k('violet', 'À recompter', c.recount + c.nodate, 'chiffres douteux', 'recount')}${k('grey', 'Pas encore comptés', c.todo, `sur ${fmt(total)} blocs`, 'todo')}</div>
     ${counted < total * 0.2 ? `<div class="callout mt">👋 <b>Prochaine étape :</b> fais ton premier inventaire (menu « Faire l'inventaire »). Tant qu'un bloc n'est pas compté, le site ne peut pas dire combien il en reste.</div>` : ''}
+    ${momentHtml()}
     <div class="grid g2 mt"><div class="card"><h2>🚨 Les plus urgents</h2><p class="hint">Ces blocs sont sous leur seuil.</p>
       ${urgent.length ? urgent.map(r => `<div class="urgent"><div class="sp"><span class="name" data-block="${e(r.name)}">${bn(r.name)}</span><span class="sub">${fmt(r.stock)} en stock · seuil ${fmt(r.thrUnits)}</span></div><div class="bar order"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div><b>+${fmt(r.toOrderStacks)} stacks</b></div>`).join('') + `<div class="mt"><a class="btn primary" href="#/commande">Voir toute la liste</a></div>` : `<div class="empty">${counted ? '🎉 Rien d\'urgent pour le moment.' : 'Compte tes blocs pour voir les urgences ici.'}</div>`}</div>
     <div class="card"><h2>💰 Derniers jours</h2><p class="hint">Dernière transaction : ${dFmt(LAST)} (il y a ${ago(LAST)})</p>
@@ -376,28 +377,83 @@
   const costIn = (id, c) => `<input class="num-in cost-in" type="number" min="0" step="any" data-id="${id}" value="${c == null ? '' : c}" placeholder="—" title="Coût total en or">`;
   const sumCost = arr => arr.reduce((s, x) => s + (x.cost || 0), 0);
   const periodFrom = () => UI.period ? LAST - UI.period * DAY : 0;
+
+  /* ---------- Chiffres marquants : records, tendances, fidélité ---------- */
+  const dnum = k => Math.round(Date.parse(k + 'T00:00:00Z') / DAY);
+  function streaks(dl) {
+    let best = 0, bEnd = 0, cur = 0, prev = null;
+    for (const d of dl) { const n = dnum(d.k); cur = prev !== null && n === prev + 1 ? cur + 1 : 1; if (cur > best) { best = cur; bEnd = d.t; } prev = n; }
+    return { best, bEnd, cur: dl.length && dnum(dl[dl.length - 1].k) >= dnum(C.dayKey(LAST)) - 1 ? cur : 0 };
+  }
+  const pctD = (a, b) => b > 0 ? Math.round((a - b) / b * 100) : null;
+  const trend = (a, b) => { const p = pctD(a, b); return p == null ? '—' : (p > 0 ? '+' : '') + p + ' %'; };
+  const bkey = t => UI.bucket === 'month' ? C.dayKey(t).slice(0, 7) : C.dayKey(C.weekStart(t).getTime());
+  const blabel = k => UI.bucket === 'month' ? k : k.slice(8) + '/' + k.slice(5, 7);
+  const margeOf = A => Array.from(A.blocks.values()).filter(b => b.qv > 0 && b.qa > 0).map(b => { const ps = b.v / b.qv, pb = b.a / b.qa; return { name: b.name, ps, pb, m: ps - pb, pct: pb > 0 ? (ps - pb) / pb : 0, tot: (ps - pb) * b.qv }; }).sort((x, y) => y.tot - x.tot);
+  const margeTbl = A => { const L = margeOf(A).slice(0, 15); return L.length ? `<div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Vendu à</th><th class="num">Racheté à</th><th class="num">Marge</th><th class="num">Marge totale</th></tr></thead><tbody>${L.map(r => `<tr><td><span class="name" data-block="${e(r.name)}">${bn(r.name)}</span></td><td class="num">${nf2.format(r.ps)} g</td><td class="num">${nf2.format(r.pb)} g</td><td class="num">${r.m >= 0 ? '+' : ''}${Math.round(r.pct * 100)} %</td><td class="num">${gold(r.tot)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Pas encore de bloc à la fois vendu et racheté.</div>'; };
+  const topTbl = rows => `<div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Date</th><th>Joueur</th><th>Bloc</th><th class="num">Quantité</th><th class="num">Total</th></tr></thead><tbody>${rows.map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="name" data-player="${e(l.p)}">${e(l.p)}</span></td><td><span class="name" data-block="${e(l.b)}">${bn(l.b)}</span></td><td class="num">${fmt(l.q)}</td><td class="num">${gold(l.g)}</td></tr>`).join('')}</tbody></table></div>`;
+  function recOf(L) {
+    const k = UI.period + '|' + UI.bucket; if (STA.rk === k && STA.rec) return STA.rec;
+    const Vs = L.filter(l => l.ty === 'V'), As = L.filter(l => l.ty !== 'V'), top = arr => arr.slice().sort((a, b) => b.g - a.g).slice(0, 10);
+    const bins = [[0, 50, 'moins de 50 g'], [50, 200, '50 à 200 g'], [200, 500, '200 à 500 g'], [500, 1000, '500 g à 1 000 g'], [1000, 2500, '1 000 à 2 500 g'], [2500, Infinity, 'plus de 2 500 g']], hist = bins.map(() => 0);
+    Vs.forEach(l => { hist[bins.findIndex(b => l.g >= b[0] && l.g < b[1])]++; });
+    const tot = new Map(), cnt = new Map(); Vs.forEach(l => { tot.set(l.p, (tot.get(l.p) || 0) + l.g); cnt.set(l.p, (cnt.get(l.p) || 0) + 1); });
+    const cl = Array.from(tot.values()).sort((a, b) => b - a), sum = cl.reduce((s, x) => s + x, 0), loy = [0, 0, 0, 0];
+    cnt.forEach(n => { loy[n === 1 ? 0 : n <= 5 ? 1 : n <= 20 ? 2 : 3]++; });
+    const first = new Map(); ALL.players.forEach(p => first.set(p.name, p.first)); const fl = new Map(); let newN = 0; const seenNew = new Set();
+    for (const l of L) { if (!l.p) continue; const kk = bkey(l.t); let x = fl.get(kk); if (!x) fl.set(kk, x = { k: kk, act: new Set(), nw: new Set() }); x.act.add(l.p); if (bkey(first.get(l.p)) === kk) x.nw.add(l.p); }
+    const from = periodFrom(); ALL.players.forEach(p => { if (p.first > from && (!UI.period || p.last > from)) newN++; });
+    return (STA.rk = k, STA.rec = { mv: top(Vs)[0], ma: top(As)[0], topV: top(Vs), topA: top(As), bins, hist, nCli: cl.length, top1: sum ? cl[0] / sum : 0, top10: sum ? cl.slice(0, 10).reduce((s, x) => s + x, 0) / sum : 0, loy, newN, flow: Array.from(fl.values()).sort((x, y) => x.k < y.k ? -1 : 1) });
+  }
+  function prevOf() {
+    if (!UI.period) return null; const k = 'pv' + UI.period; if (STA.pvk === k) return STA.pv;
+    const from = LAST - UI.period * DAY, p0 = from - UI.period * DAY, o = { s: 0, n: 0, b: 0 };
+    for (const l of LOGS) if (l.t > p0 && l.t <= from) { if (l.ty === 'V') { o.s += l.g; o.n++; } else o.b += l.g; }
+    return (STA.pvk = k, STA.pv = o);
+  }
+  function winOf(d0, d1) { const o = { s: 0, b: 0, n: 0, who: new Set(), cl: new Map(), bl: new Map() };
+    for (let i = LOGS.length - 1; i >= 0; i--) { const l = LOGS[i]; if (l.t <= LAST - d1 * DAY) break; if (l.t > LAST - d0 * DAY) continue; o.n++; if (l.p) o.who.add(l.p);
+      if (l.ty === 'V') { o.s += l.g; o.cl.set(l.p, (o.cl.get(l.p) || 0) + l.g); o.bl.set(l.b, (o.bl.get(l.b) || 0) + l.g); } else o.b += l.g; }
+    return o; }
+  const bestOf = m => { let k = null, v = 0; m.forEach((x, n) => { if (x > v) { v = x; k = n; } }); return [k, v]; };
+  function momentHtml() {
+    const w1 = winOf(0, 1), w0 = winOf(1, 2), q1 = winOf(0, 7), q0 = winOf(7, 14), [cn, cv] = bestOf(q1.cl), [bnm, bv] = bestOf(q1.bl);
+    const tr = (a, b) => b > 0 ? trend(a, b) + ' par rapport aux ' + 'précédents' : '&nbsp;';
+    return `<h2 style="margin:26px 0 10px;font-size:18px">Ces derniers jours</h2><div class="grid g5">${kpi('green', 'Ventes sur 24 h', gold(w1.s), w0.s > 0 ? trend(w1.s, w0.s) + ' vs les 24 h d\'avant' : fmt(w1.n) + ' transactions')}${kpi('gold', 'Ventes sur 7 jours', gold(q1.s), q0.s > 0 ? trend(q1.s, q0.s) + ' vs les 7 jours d\'avant' : '')}${kpi('violet', 'Joueurs actifs (7 j)', fmt(q1.who.size), q0.who.size ? trend(q1.who.size, q0.who.size) + ' vs avant' : '')}${kpi('', 'Meilleur client (7 j)', cn ? `<span style="font-size:.7em">${e(cn)}</span>` : '—', cn ? gold(cv) + ' dépensés' : '')}${kpi('orange', 'Bloc star (7 j)', bnm ? `<span style="font-size:.6em">${bn(bnm)}</span>` : '—', bnm ? gold(bv) + ' de ventes' : '')}</div>`;
+  }
+
   const restockIn = from => { let cost = 0, n = 0, miss = 0; S.refills.forEach(r => { if (r.t >= from) { n++; if (r.cost == null) miss++; else cost += r.cost; } }); return { cost, n, miss }; };
   const periodLogs = () => UI.period ? (STA.pl && STA.pk === UI.period ? STA.pl : (STA.pk = UI.period, STA.pa = null, STA.pl = LOGS.filter(l => l.t > LAST - UI.period * DAY))) : LOGS;
   const analyzeP = () => { if (!UI.period) return ALL || C.analyze(LOGS); periodLogs(); return STA.pa || (STA.pa = C.analyze(STA.pl)); };
-  const SECS = [['resume', 'Résumé'], ['stock', 'Stock'], ['types', 'Types de blocs'], ['blocs', 'Blocs'], ['joueurs', 'Joueurs'], ['affluence', 'Affluence']];
+  const SECS = [['resume', 'Résumé'], ['records', 'Records'], ['stock', 'Stock'], ['types', 'Types de blocs'], ['blocs', 'Blocs'], ['joueurs', 'Joueurs'], ['affluence', 'Affluence']];
   P.stats = () => {
     if (!LOGS.length) return hero();
     const L = periodLogs(), A = analyzeP(), R = restockIn(periodFrom()), net = A.sales - A.buys - R.cost, sec = SECS.some(s => s[0] === UI.sec) ? UI.sec : 'resume';
+    const rc = recOf(L), pv = prevOf(), bestD = A.dayList.reduce((b, d) => !b || d.v > b.v ? d : b, null), nd = Math.max(1, A.dayList.length), st = streaks(A.dayList);
     const kp = (cl, t, v, s) => `<div class="card kpi ${cl}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`;
     const S_ = {
       resume: () => `<div class="grid g6 mt">${kp('green', 'Ventes', gold(A.sales), fmt(A.nSales) + ' transactions')}${kp('', 'Achats aux joueurs', gold(A.buys), fmt(A.nBuys) + ' transactions')}${kp('orange', 'Réappros', gold(R.cost), R.n ? fmt(R.n) + ' réappro(s)' + (R.miss ? ' · ' + R.miss + ' sans coût' : '') : 'aucun noté')}${kp(net >= 0 ? 'gold' : 'red', 'Bénéfice net', gold(net), 'ventes − achats − réappros')}${kp('violet', 'Joueurs actifs', fmt(A.players.size), 'différents')}${kp('grey', 'Panier moyen', gold(A.nSales ? A.sales / A.nSales : 0), 'par vente')}</div>
     ${!R.n ? `<div class="callout mt">💡 Note ce que coûtent tes réappros et tes commandes (menu « À commander ») : le bénéfice net tiendra alors compte de ce que tu paies aux fournisseurs.</div>` : R.miss ? `<div class="callout mt">⚠️ ${R.miss} réappro(s) sur ${R.n} n'ont pas de coût noté : le bénéfice est surestimé. Complète-les dans « À commander » → journal des réapprovisionnements.</div>` : ''}
+    <div class="grid g6 mt">${kp('green', 'Évolution des ventes', pv ? trend(A.sales, pv.s) : gold(A.sales / nd), pv ? (pv.s > 0 ? 'par rapport aux ' + UI.period + ' jours d\'avant (' + gold(pv.s) + ')' : 'pas de période d\'avant') : 'de ventes par jour actif')}${kp('gold', 'Meilleur jour', bestD ? gold(bestD.v) : '—', bestD ? dShort(bestD.t) + ' · ' + fmt(bestD.nv) + ' ventes' : '')}${kp('violet', 'Plus grosse vente', rc.mv ? gold(rc.mv.g) : '—', rc.mv ? e(rc.mv.p) + ' · ' + bn(rc.mv.b) : '')}${kp('orange', 'Plus gros rachat', rc.ma ? gold(rc.ma.g) : '—', rc.ma ? e(rc.ma.p) + ' · ' + bn(rc.ma.b) : '')}${kp('', 'Joueurs par jour', nf1.format(A.dayList.reduce((s, d) => s + d.who.size, 0) / nd), 'en moyenne · ' + fmt(Math.round(A.n / nd)) + ' transactions par jour')}${kp('grey', 'Poids des 10 meilleurs clients', Math.round(rc.top10 * 100) + ' %', 'des ventes · le n°1 : ' + Math.round(rc.top1 * 100) + ' %')}</div>
     <div class="grid g2 mt"><div class="card"><h2>📈 Ventes, achats et réappros par jour</h2><p class="hint">En or (g)</p><div class="chart"><canvas id="c-day"></canvas></div></div>
     <div class="card"><h2>💵 Bénéfice cumulé</h2><p class="hint">Ventes − achats − réappros, jour après jour</p><div class="chart"><canvas id="c-net"></canvas></div></div>
-    <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div></div>`,
+    <div class="card"><div class="row"><h2 class="sp">📅 Par semaine / par mois</h2><div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Mois</button></div></div><p class="hint">&nbsp;</p><div class="chart"><canvas id="c-week"></canvas></div></div>${cc('c-n', 'Transactions par jour', 'Ventes du shop (vert) et achats aux joueurs (orange)')}${cc('c-bask', 'Panier moyen par jour', 'Or dépensé par vente')}${cc('c-mix', 'Que devient l\'or encaissé ?', 'Part des ventes : achats aux joueurs, réappros et bénéfice', 'tall')}</div>`,
+      records: () => { const bd = A.dayList.slice().sort((x, y) => y.v - x.v).slice(0, 10), mw = A.dayList.reduce((b, d) => !b || d.who.size > b.who.size ? d : b, null), big = rc.hist.slice(4).reduce((s, x) => s + x, 0);
+        return `<div class="grid g4 mt">${kp('gold', 'Plus longue série', st.best + ' j', 'jours d\'affilée avec des transactions' + (st.bEnd ? ' · fin le ' + dShort(st.bEnd) : ''))}${kp('green', 'Série en cours', st.cur + ' j', st.cur ? 'toujours active' : 'interrompue')}${kp('violet', 'Record de joueurs', mw ? fmt(mw.who.size) : '—', mw ? 'en un jour · ' + dShort(mw.t) : '')}${kp('orange', 'Grosses ventes', fmt(big), 'ventes de plus de 1 000 g')}</div>
+        <div class="grid g2 mt"><div class="card"><h2>Les plus grosses ventes</h2><p class="hint">Ce que les joueurs ont payé en une seule fois.</p>${topTbl(rc.topV)}</div><div class="card"><h2>Les plus gros rachats</h2><p class="hint">Ce que le shop a payé en une seule fois à un joueur.</p>${topTbl(rc.topA)}</div></div>
+        <div class="grid g2 mt"><div class="card"><h2>Les meilleurs jours</h2><p class="hint">Classés par ventes.</p><div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Jour</th><th class="num">Ventes</th><th class="num">Achats</th><th class="num">Transactions</th><th class="num">Joueurs</th></tr></thead><tbody>${bd.map(d => `<tr><td>${dShort(d.t)}</td><td class="num">${gold(d.v)}</td><td class="num">${gold(d.a)}</td><td class="num">${fmt(d.n)}</td><td class="num">${fmt(d.who.size)}</td></tr>`).join('')}</tbody></table></div></div>${cc('r-hist', 'Taille des ventes', 'Nombre de ventes selon le montant payé')}</div>`; },
       stock: () => `${stockSection()}`,
       types: () => `${catSection(A)}`,
-      blocs: () => `<div class="grid g2 mt"><div class="card"><h2>🏆 Blocs qui rapportent le plus</h2><p class="hint">Ventes en or</p><div class="chart tall"><canvas id="c-top"></canvas></div></div>
+      blocs: () => `<div class="grid g2 mt">${cc('b-marge', 'Marge par bloc', 'Prix de vente moins prix de rachat, multiplié par les quantités vendues', 'tall')}<div class="card"><h2>Le détail des marges</h2><p class="hint">Les blocs que tu achètes aux joueurs et que tu revends.</p>${margeTbl(A)}</div></div>
+    <div class="grid g2 mt"><div class="card"><h2>🏆 Blocs qui rapportent le plus</h2><p class="hint">Ventes en or</p><div class="chart tall"><canvas id="c-top"></canvas></div></div>
     <div class="card"><h2>📦 Les blocs les plus vendus (quantité)</h2>${tbl(Array.from(A.blocks.values()).sort((a, b) => b.qv - a.qv).slice(0, 15), 'block')}</div></div>`,
-      joueurs: () => `<div class="grid g2 mt"><div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div>
+      joueurs: () => `<div class="grid g4 mt">${kp('green', 'Joueurs actifs', fmt(rc.nCli + 0 || A.players.size), 'ont acheté sur la période')}${kp('violet', 'Nouveaux', fmt(rc.newN), 'jamais vus avant la période')}${kp('gold', 'Fidèles', fmt(rc.loy[2] + rc.loy[3]), 'plus de 5 achats')}${kp('grey', 'Une seule fois', fmt(rc.loy[0]), 'ont acheté une seule fois')}</div>
+    <div class="grid g2 mt">${cc('j-flow', 'Nouveaux joueurs et joueurs qui reviennent', 'Joueurs différents par ' + (UI.bucket === 'month' ? 'mois' : 'semaine'))}${cc('j-loy', 'Fidélité des clients', 'Combien d\'achats par joueur', 'tall')}</div>
+    <div class="grid g2 mt"><div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div>
     <div class="card"><h2>👥 Joueurs qui vendent le plus au shop</h2><p class="hint">Ils t'apportent des blocs (achats du shop).</p>${tbl(Array.from(A.players.values()).sort((a, b) => b.a - a.a).slice(0, 15), 'player', 'a')}</div></div>
     <div class="card mt"><h2>Provenance des joueurs</h2><p class="hint">Nation, ville et ancienneté des joueurs qui ont acheté ou vendu sur la période choisie (données du serveur EarthMC).</p><div id="prov">${provInner()}</div></div>`,
-      affluence: () => `<div class="grid g2 mt"><div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
+      affluence: () => `<div class="grid g2 mt">${cc('a-hg', 'Or échangé par heure', 'Ventes (vert) et achats aux joueurs (orange), en g')}${cc('a-wg', 'Or échangé par jour de la semaine', 'Ventes (vert) et achats aux joueurs (orange), en g')}</div>
+    <div class="grid g2 mt"><div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
     <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div></div>
     <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il y a de transactions.</p>${heat(A)}</div>`
     };
@@ -504,6 +560,16 @@
       mk('t-sales', 'bar', { labels: sc.map(r => catLabel(r.id)), datasets: [{ label: 'Ventes', data: sc.map(r => Math.round(r.v)), backgroundColor: G }] }, { h: true, unit: ' g' });
       mk('t-state', 'bar', { labels: cr.map(r => catLabel(r.id)), datasets: [{ label: 'À commander', data: cr.map(r => r.order), backgroundColor: '#c2432f' }, { label: 'À surveiller', data: cr.map(r => r.watch), backgroundColor: O }, { label: 'OK', data: cr.map(r => r.ok), backgroundColor: G }, { label: 'Pas comptés', data: cr.map(r => r.n - r.counted), backgroundColor: '#8b95a8' }] }, { h: true, stack: true });
     } }
+    { const rc = recOf(periodLogs()), ks = A.dayList.map(d => d.k.slice(5));
+      mk('c-n', 'bar', { labels: ks, datasets: [{ label: 'Ventes', data: A.dayList.map(d => d.nv), backgroundColor: G }, { label: 'Achats aux joueurs', data: A.dayList.map(d => d.na), backgroundColor: O }] }, { stack: true, unit: ' transactions' });
+      mk('c-bask', 'line', { labels: ks, datasets: [{ label: 'Panier moyen', data: A.dayList.map(d => d.nv ? Math.round(d.v / d.nv) : null), borderColor: V, backgroundColor: V + '33', fill: true, spanGaps: true, tension: .25, pointRadius: 0 }] }, { unit: ' g' });
+      { const R2 = restockIn(periodFrom()), net = A.sales - A.buys - R2.cost; if (A.sales > 0) mk('c-mix', 'doughnut', { labels: ['Achats aux joueurs', 'Réappros', net >= 0 ? 'Bénéfice' : 'Déficit'], datasets: [{ data: [Math.round(A.buys), Math.round(R2.cost), Math.abs(Math.round(net))], backgroundColor: [O, B, net >= 0 ? G : '#c2432f'], borderWidth: 0 }] }, { unit: ' g' }); }
+      mk('r-hist', 'bar', { labels: rc.bins.map(b => b[2]), datasets: [{ label: 'Ventes', data: rc.hist, backgroundColor: B }] }, { unit: ' ventes' });
+      mk('j-flow', 'bar', { labels: rc.flow.map(x => blabel(x.k)), datasets: [{ label: 'Nouveaux', data: rc.flow.map(x => x.nw.size), backgroundColor: V }, { label: 'Déjà connus', data: rc.flow.map(x => x.act.size - x.nw.size), backgroundColor: G }] }, { stack: true, unit: ' joueurs' });
+      mk('j-loy', 'doughnut', { labels: ['1 achat', '2 à 5 achats', '6 à 20 achats', 'plus de 20'], datasets: [{ data: rc.loy, backgroundColor: ['#8b95a8', B, G, O], borderWidth: 0 }] }, { unit: ' joueurs' });
+      const mg = margeOf(A).slice(0, 10); mk('b-marge', 'bar', { labels: mg.map(r => r.name), datasets: [{ label: 'Marge totale', data: mg.map(r => Math.round(r.tot)), backgroundColor: G }] }, { h: true, unit: ' g' });
+      mk('a-hg', 'bar', { labels: A.hours.map((_, i) => i + 'h'), datasets: [{ label: 'Ventes', data: A.hours.map(h => Math.round(h.v)), backgroundColor: G }, { label: 'Achats', data: A.hours.map(h => Math.round(h.a)), backgroundColor: O }] }, { stack: true, unit: ' g' });
+      mk('a-wg', 'bar', { labels: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'], datasets: [{ label: 'Ventes', data: A.wd.map(h => Math.round(h.v)), backgroundColor: G }, { label: 'Achats', data: A.wd.map(h => Math.round(h.a)), backgroundColor: O }] }, { stack: true, unit: ' g' }); }
     const W = C.bucketDays(A.dayList, UI.bucket);
     mk('c-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Ventes', data: W.map(w => Math.round(w.v)), backgroundColor: G }, { label: 'Achats', data: W.map(w => Math.round(w.a)), backgroundColor: O }] }, { unit: ' g' });
     mk('c-hour', 'bar', { labels: A.hours.map((_, i) => i + 'h'), datasets: [{ label: 'Transactions', data: A.hours.map(h => h.n), backgroundColor: B }] });
@@ -535,6 +601,12 @@
   const maxIdx = arr => arr.reduce((bi, x, i) => x > arr[bi] ? i : bi, 0);
   const WD = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 
+  function playerExtra(A, ls, all, name) {
+    let mx = null; for (const l of ls) if (l.ty === 'V' && (!mx || l.g > mx.g)) mx = l;
+    const st = streaks(A.dayList), rk = rankOf(all, 'v', name), gap = A.dayList.length > 1 ? (A.dayList[A.dayList.length - 1].t - A.dayList[0].t) / DAY / (A.dayList.length - 1) : 0;
+    const topA = Array.from(A.blocks.values()).sort((x, y) => y.v - x.v)[0];
+    return `<div class="grid g5 mt">${kpi('gold', 'Plus grosse commande', mx ? gold(mx.g) : '—', mx ? bn(mx.b) + ' · ' + dShort(mx.t) : 'aucun achat')}${kpi('green', 'Plus longue série', st.best + ' j', 'jours d\'affilée' + (st.cur > 1 ? ' · en cours : ' + st.cur + ' j' : ''))}${kpi('violet', 'Il revient', gap ? 'tous les ' + nf1.format(gap) + ' j' : '—', 'en moyenne, entre deux jours actifs')}${kpi('orange', 'Part des ventes du shop', ALL.sales ? nf1.format(A.sales / ALL.sales * 100) + ' %' : '—', 'du chiffre d\'affaires total')}${kpi('', 'Classement', all.length && A.nSales ? 'Top ' + Math.max(1, Math.ceil(rk / all.length * 100)) + ' %' : '—', topA && topA.v > 0 ? 'bloc n°1 : ' + bn(topA.name) : '')}</div>`;
+  }
   function playerView(name) {
     const ls = LOGS.filter(l => l.p === name);
     if (!ls.length) return `<div class="card empty">Aucun joueur nommé « ${e(name)} ».</div>`;
@@ -546,13 +618,19 @@
     return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">🧑 ${e(name)}</h2>${tagS}</div><p class="muted">Premier achat le ${dShort(A.first)} · dernière activité le ${dShort(A.last)} (il y a ${ago(A.last)})</p>${plCard(name)}</div>
     <div class="grid g5 mt">${kpi('green', 'A dépensé', gold(A.sales), `${fmt(A.nSales)} achats · n°${rankOf(all, 'v', name)} sur ${fmt(all.length)}`)}${kpi('', 'T\'a vendu', gold(A.buys), `${fmt(A.nBuys)} ventes au shop · n°${rankOf(all, 'a', name)}`)}${kpi('gold', 'Transactions', fmt(A.n), `sur ${spanD} jours`)}${kpi('violet', 'Panier moyen', gold(basket), `moyenne du shop : ${gold(shopAvg)}`)}${kpi('grey', 'Blocs différents', fmt(A.blocks.size), 'achetés ou vendus')}
     ${kpi('orange', 'Jours actifs', fmt(A.dayList.length), `${Math.round(A.dayList.length / spanD * 100)} % des jours`)}${kpi('', 'Heure favorite', bh + ' h', `${fmt(A.hours[bh].n)} transactions`)}${kpi('', 'Jour favori', WD[bw], `${fmt(A.wd[bw].n)} transactions`)}${kpi('green', 'Record en un jour', bestDay ? fmt(bestDay.n) + ' trans.' : '—', bestDay ? dShort(bestDay.t) : '')}${kpi('grey', 'Solde pour le shop', gold(A.sales - A.buys), 'ventes − achats')}</div>
+    ${playerExtra(A, ls, all, name)}
     <div class="row mt"><span class="sp"></span>${bucketPills()}</div>
-    <div class="grid g2 mt">${cc('p-week', '📅 Ses dépenses dans le temps', 'Or dépensé (vert) et or reçu du shop (orange)')}${cc('p-cum', '📈 Total dépensé depuis le début', 'Cumul en or')}${cc('p-hour', '🕒 À quelle heure ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-top', '🏆 Ses blocs favoris', 'Or dépensé par bloc', 'tall')}${cc('p-share', '🥧 Répartition de ses dépenses', 'Les 6 blocs principaux', 'tall')}${cc('p-cat', '🗂️ Ses types préférés', 'Or dépensé par type de bloc', 'tall')}</div>
+    <div class="grid g2 mt">${cc('p-week', '📅 Ses dépenses dans le temps', 'Or dépensé (vert) et or reçu du shop (orange)')}${cc('p-cum', '📈 Total dépensé depuis le début', 'Cumul en or')}${cc('p-hour', '🕒 À quelle heure ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-top', '🏆 Ses blocs favoris', 'Or dépensé par bloc', 'tall')}${cc('p-share', '🥧 Répartition de ses dépenses', 'Les 6 blocs principaux', 'tall')}${cc('p-bask', '🛍️ Son panier moyen', 'Or dépensé par achat, par période', 'tall')}${cc('p-cat', '🗂️ Ses types préférés', 'Or dépensé par type de bloc', 'tall')}</div>
     <div class="card mt"><h2>🔥 Ses heures d'affluence</h2><p class="hint">Plus c'est foncé, plus il vient à ce moment.</p>${heat(A)}</div>
     <div class="grid g2 mt"><div class="card"><h2>📦 Détail par bloc</h2><div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Acheté</th><th class="num">Dépensé</th><th class="num">Vendu au shop</th><th class="num">Reçu</th></tr></thead><tbody>${Array.from(A.blocks.values()).sort((a, b) => (b.v + b.a) - (a.v + a.a)).map(b => `<tr><td><span class="name" data-block="${e(b.name)}">${bn(b.name)}</span></td><td class="num">${fmt(b.qv)}</td><td class="num">${gold(b.v)}</td><td class="num">${fmt(b.qa)}</td><td class="num">${gold(b.a)}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><h2>🧾 Ses dernières transactions</h2>${txTable(ls.slice(-30).reverse(), false)}</div></div>`;
   }
 
+  function blockExtra(name, ls, A, r) {
+    let mx = null, nV = 0, qV = 0; for (const l of ls) if (l.ty === 'V') { nV++; qV += l.q; if (!mx || l.g > mx.g) mx = l; }
+    const bl = Array.from(ALL.blocks.values()).sort((x, y) => y.v - x.v), rk = bl.findIndex(b => b.name === name) + 1, bd = A.dayList.reduce((b, d) => !b || d.v > b.v ? d : b, null), st = streaks(A.dayList);
+    return `<div class="grid g5 mt">${kpi('gold', 'Part du chiffre d\'affaires', ALL.sales ? nf1.format(A.sales / ALL.sales * 100) + ' %' : '—', rk ? 'n°' + rk + ' sur ' + fmt(bl.length) + ' blocs' : '')}${kpi('green', 'Meilleur jour', bd ? gold(bd.v) : '—', bd ? dShort(bd.t) : '')}${kpi('violet', 'Plus grosse vente', mx ? gold(mx.g) : '—', mx ? e(mx.p) + ' · ' + fmt(mx.q) + ' unités' : '')}${kpi('orange', 'Vente moyenne', nV ? fmt(Math.round(qV / nV)) + ' unités' : '—', nV && r.stack ? nf1.format(qV / nV / r.stack) + ' stacks par vente' : '')}${kpi('', 'Jours de vente', fmt(A.dayList.length), 'dont ' + st.best + ' d\'affilée au mieux')}</div>`;
+  }
   function blockView(name) {
     const r = resOf(name), ls = BYB.get(name) || [];
     if (!r) return `<div class="card empty">Aucun bloc nommé « ${e(name)} ».</div>`;
@@ -565,8 +643,9 @@
     <p class="muted">Stack de ${r.stack}${b.lot ? ' · lot de vente : ' + b.lot : ''} · seuil ${fmt(r.thrStacks)} stacks${r.thrAuto ? ' (auto)' : ''} · capacité ${fmt(r.maxUnits)} unités${ls.length ? ' · première transaction le ' + dShort(A.first) : ''}</p></div>
     <div class="grid g5 mt">${kpi(r.status === 'order' ? 'red' : r.status === 'watch' ? 'orange' : 'green', 'Stock actuel', r.stock == null ? '—' : fmt(r.stock), r.stock == null ? 'pas encore compté' : nf1.format(r.stacks) + ' stacks · ' + Math.round(r.fill * 100) + ' % plein')}${kpi('orange', 'Jours restants', r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft), `≈ ${nf1.format(r.perDay)} vendus / jour`)}${kpi('violet', 'En commande', fmt(r.pending), r.pending ? nf1.format(r.pending / r.stack) + ' stacks en attente' : 'rien en attente')}${kpi('green', 'Chiffre d\'affaires', gold(sg), `${fmt(sq)} unités vendues` + (blocks.length ? ` · n°${rankOf(blocks, 'v', name)} sur ${blocks.length}` : ''))}${kpi('', 'Dépensé en achats', gold(bg), `${fmt(bq)} unités rachetées aux joueurs`)}
     ${kpi('gold', 'Prix de vente actuel', lastV ? nf2.format(lastV.pu) + ' g' : '—', pS ? `moyenne : ${nf2.format(pS)} g / unité` : '')}${kpi('', 'Prix d\'achat moyen', pB ? nf2.format(pB) + ' g' : '—', pS && pB ? `marge : ${nf2.format(pS - pB)} g / unité` : 'pas de rachat')}${kpi('grey', 'Ventes sur 30 jours', fmt(r.sales30), 'unités')}${kpi('violet', 'Clients différents', fmt(cl.size), 'ont acheté ce bloc')}${kpi((sg - bg - sumCost(refs)) >= 0 ? 'gold' : 'red', 'Bénéfice du bloc', gold(sg - bg - sumCost(refs)), `ventes − achats − réappros (${gold(sumCost(refs))})`)}</div>
+    ${ls.length ? blockExtra(name, ls, A, r) : ''}
     ${ls.length ? `<div class="row mt"><span class="sp"></span>${bucketPills()}</div>
-    <div class="grid g2 mt">${r.hasCount && r.countT ? cc('p-stock', '📉 Stock dans le temps', 'Depuis le dernier comptage, avec le seuil en pointillés') : ''}${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
+    <div class="grid g2 mt">${r.hasCount && r.countT ? cc('p-stock', '📉 Stock dans le temps', 'Depuis le dernier comptage, avec le seuil en pointillés') : ''}${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-size', '🧺 Taille des ventes', 'Combien de stacks achète-t-on d\'un coup ?')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
     ${sel.size ? `<div class="grid g2 mt">${cc('p-sel', '📥 Qui rapporte ce bloc au shop ?', 'Or payé aux joueurs qui te le vendent', 'tall')}<div class="card"><h2>🕑 Les 5 plus gros acheteurs</h2>${Array.from(cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v]) => `<div class="urgent"><div class="sp"><span class="name" data-player="${e(n)}">${bn(n)}</span></div><b>${gold(v)}</b></div>`).join('')}</div></div>` : ''}
     <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Quand ce bloc se vend le plus.</p>${heat(A)}</div>` : '<div class="callout mt">Ce bloc n\'a encore aucune transaction.</div>'}
     <div class="card mt"><h2>${catLabel(r.cat)} — autres blocs de ce type</h2><div class="pills mt">${RES.filter(x => x.cat === r.cat && x.name !== name).map(x => `<button class="pill" data-block="${e(x.name)}">${bn(x.name)}</button>`).join('') || '—'}</div></div>
@@ -601,6 +680,8 @@
       const all = Array.from(A.blocks.values()).filter(b => b.v > 0).sort((a, b) => b.v - a.v), top = all.slice(0, 6), rest = all.slice(6).reduce((s, b) => s + b.v, 0);
       { const cm = new Map(); A.blocks.forEach(b => { if (b.v > 0) { const id = (S.blocks[b.name] || {}).cat || C.catOf(b.name); cm.set(id, (cm.get(id) || 0) + b.v); } });
         const ce = Array.from(cm.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10); mk('p-cat', 'bar', { labels: ce.map(x => catLabel(x[0])), datasets: [{ label: 'Dépensé', data: ce.map(x => Math.round(x[1])), backgroundColor: B }] }, { h: true, unit: ' g' }); }
+      { const m = new Map(); for (const l of ls) if (l.ty === 'V') { const k = bkey(l.t); const x = m.get(k) || m.set(k, { g: 0, n: 0 }).get(k); x.g += l.g; x.n++; } const ks = Array.from(m.keys()).sort();
+        mk('p-bask', 'line', { labels: ks.map(blabel), datasets: [{ label: 'Panier moyen', data: ks.map(k => Math.round(m.get(k).g / m.get(k).n)), borderColor: V, backgroundColor: V + '33', fill: true, tension: .25, pointRadius: 2 }] }, { unit: ' g' }); }
       mk('p-share', 'doughnut', { labels: top.map(b => b.name).concat(rest ? ['Autres'] : []), datasets: [{ data: top.map(b => Math.round(b.v)).concat(rest ? [Math.round(rest)] : []), backgroundColor: PAL, borderWidth: 0 }] }, { unit: ' g' });
     } else {
       { const r = resOf(PF.name), sr = r && stockSeries(r, 90); if (sr) mk('p-stock', 'line', { labels: sr.keys.map(k => k.slice(5)), datasets: [{ label: 'Stock', data: sr.vals, borderColor: B, backgroundColor: B + '33', fill: true, tension: .2, pointRadius: 1 }, { label: 'Seuil', data: sr.keys.map(() => r.thrUnits), borderColor: '#c2432f', borderDash: [6, 4], pointRadius: 0, fill: false }] }, { unit: ' unités' }); }
@@ -608,6 +689,9 @@
       for (const l of ls) { const k = C.dayKey(l.t); let x = d.get(k); if (!x) d.set(k, x = { sg: 0, sq: 0, bg: 0, bq: 0 }); if (l.ty === 'V') { x.sg += l.g; x.sq += l.q; } else { x.bg += l.g; x.bq += l.q; } }
       const days = Array.from(d.keys()).sort();
       mk('p-week', 'bar', { labels: W.map(w => w.label), datasets: [{ label: 'Vendu', data: W.map(w => w.qv), backgroundColor: G }, { label: 'Racheté', data: W.map(w => w.qa), backgroundColor: O }] }, { unit: ' unités' });
+      { const sk = (resOf(PF.name) || {}).stack || 64, bins = [['moins d\'un demi-stack', .5], ['jusqu\'à 1 stack', 1], ['jusqu\'à 2 stacks', 2], ['jusqu\'à 5 stacks', 5], ['jusqu\'à 1 dub', 54], ['plus d\'un dub', Infinity]], h = bins.map(() => 0);
+        for (const l of ls) if (l.ty === 'V') { const s = l.q / sk; h[bins.findIndex(b => s <= b[1])]++; }
+        mk('p-size', 'bar', { labels: bins.map(b => b[0]), datasets: [{ label: 'Ventes', data: h, backgroundColor: B }] }, { unit: ' ventes' }); }
       mk('p-rev', 'line', { labels: W.map(w => w.label), datasets: [{ label: 'Chiffre d\'affaires', data: W.map(w => Math.round(w.v)), borderColor: G, backgroundColor: G + '33', fill: true, tension: .25, pointRadius: 0 }] }, { unit: ' g' });
       mk('p-price', 'line', { labels: days.map(k => k.slice(2)), datasets: [{ label: 'Prix de vente', data: days.map(k => d.get(k).sq ? +(d.get(k).sg / d.get(k).sq).toFixed(3) : null), borderColor: G, spanGaps: true, tension: .2, pointRadius: 0 }, { label: 'Prix d\'achat', data: days.map(k => d.get(k).bq ? +(d.get(k).bg / d.get(k).bq).toFixed(3) : null), borderColor: O, spanGaps: true, tension: .2, pointRadius: 0 }] }, { unit: ' g' });
       const tc = Array.from(PF.cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10), ts = Array.from(PF.sel.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
