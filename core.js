@@ -257,7 +257,7 @@
       const d = e.d || {}, who = e.who || '';
       switch (e.type) {
         case 'block': { if (typeof d.n !== 'string' || !d.n) break; const b = R.blocks[d.n] = R.blocks[d.n] || {};
-          for (const k of ['count', 'countT', 'threshold', 'stack', 'lot']) if (k in d) { if (d[k] === null) delete b[k]; else { const v = Number(d[k]); if (isFinite(v) && v >= (k === 'stack' || k === 'lot' ? 1 : 0)) b[k] = v; } }
+          for (const k of ['count', 'countT', 'threshold', 'stack', 'lot', 'bp', 'bs', 'bx']) if (k in d) { if (d[k] === null) delete b[k]; else { const v = Number(d[k]); if (isFinite(v) && v >= (k === 'stack' || k === 'lot' ? 1 : 0)) b[k] = v; } }
           if ('cat' in d) { if (d.cat === null) delete b.cat; else if (CATS.some(c => c.id === d.cat)) b.cat = d.cat; } break; }
         case 'refill': if (d.id && typeof d.bloc === 'string' && d.bloc && Number(d.q) > 0 && !R.refills.some(r => r.id === d.id)) R.refills.push({ id: d.id, t: d.t || e.ts, bloc: d.bloc, q: Number(d.q), note: d.note || '', cost: cst(d.cost), who }); break;
         case 'refill_del': { const i = R.refills.findIndex(r => r.id === d.id); if (i >= 0) { const r = R.refills[i]; R.refills.splice(i, 1); if (r.orderId) { const o = ord(r.orderId); if (o) o.rt = 0; } } break; }

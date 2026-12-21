@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-21-f';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-21-g';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -263,14 +263,21 @@
   let INV = {};
   function snapInv() {
     $$('#inv-body tr[data-n]').forEach(tr => { const n = tr.dataset.n, g = x => $('[data-' + x + ']', tr).value, v = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') };
-      const b = S.blocks[n] || {};
-      if ((v.u !== '' && Number(v.u) !== b.count) || v.s !== '' || v.x !== '' || v.p !== '' || (v.t !== '' && Number(v.t) !== b.threshold) || (v.l !== '' && Number(v.l) !== b.lot)) { v.ts = (INV[n] && INV[n].ts) || +tr.dataset.ts || Date.now(); INV[n] = v; } else delete INV[n]; });
+      if (tr.dataset.dirty) { v.ts = (INV[n] && INV[n].ts) || +tr.dataset.ts || Date.now(); v.d = 1; INV[n] = v; } else delete INV[n]; });
   }
-  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || { u: b.count != null ? String(b.count) : '', s: '', x: '', t: b.threshold != null ? String(b.threshold) : '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"${k.ts ? ' data-ts="' + k.ts + '"' : ''}><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
+  /* ce qui a déjà été compté revient dans les cases (détail panneau / tonneau si on l'a gardé, sinon le total est réparti en stacks + vrac) */
+  function prefill(b, k) {
+    const o = { u: '', s: '', x: '', t: b.threshold != null ? String(b.threshold) : '', p: '', l: b.lot != null ? String(b.lot) : '' };
+    if (b.count != null) { o.u = String(b.count);
+      if (b.bp != null || b.bs != null || b.bx != null) { o.p = b.bp ? String(b.bp) : ''; o.s = b.bs ? String(b.bs) : ''; o.x = b.bx ? String(b.bx) : ''; }
+      else { o.s = Math.floor(b.count / k) ? String(Math.floor(b.count / k)) : ''; o.x = b.count % k ? String(b.count % k) : ''; } }
+    return o;
+  }
+  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || prefill(b, r.stack); return `<tr data-n="${e(r.name)}" data-k="${r.stack}"${k.ts ? ' data-ts="' + k.ts + '"' : ''}${k.d ? ' data-dirty="1"' : ''}><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
       <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
       <td data-label="Lot de vente (unités)"><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
       <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
-      <td data-label="Tonneau (stacks + unités en vrac)"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:92px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:92px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
+      <td data-label="Tonneau (stacks + unités en vrac)"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:84px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:84px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
       <td data-label="Total unités"><input type="number" min="0" step="1" class="num-in" data-u value="${e(k.u)}"></td>
       <td data-label="Seuil (stacks)"><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; };
   function invRows() {
@@ -286,7 +293,7 @@
   }
   const invAfter = () => {
     invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows; $('#ct').oninput = () => { $('#ct').dataset.m = '1'; };
-    $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.n) return; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
+    $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.n) return; tr.dataset.dirty = '1'; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
       if (!tr.dataset.ts) tr.dataset.ts = Date.now();
       if (ev.target.hasAttribute('data-u') || ev.target.hasAttribute('data-t')) return;
       if (!tr.dataset.ts) tr.dataset.ts = Date.now(); const lot = Number(g('l').value) || k, p = g('p').value, s = g('s').value, x = g('x').value;
@@ -298,8 +305,11 @@
     for (const name of Object.keys(INV)) {
       const v = INV[name], d = { n: name }; let ch = false;
       if (v.l !== '' && Number(v.l) !== (S.blocks[name] || {}).lot) { d.lot = Number(v.l); ch = true; }
-      const b0 = S.blocks[name] || {}, rec = v.s !== '' || v.x !== '' || v.p !== '';
-      if (v.u !== '' && Number(v.u) >= 0 && (rec || Number(v.u) !== b0.count)) { d.count = Number(v.u); d.countT = manual ? T0 : (v.ts || Date.now()); ch = true; }
+      const b0 = S.blocks[name] || {}, k = (resOf(name) || {}).stack || 1, lot = Number(v.l) || k;
+      const pf = prefill(b0, k), moved = v.p !== pf.p || v.s !== pf.s || v.x !== pf.x;
+      if (v.u !== '' && Number(v.u) >= 0 && (b0.count == null || Number(v.u) !== b0.count || moved)) { d.count = Number(v.u); d.countT = manual ? T0 : (v.ts || Date.now()); ch = true;
+        const p = Number(v.p) || 0, s = Number(v.s) || 0, x = Number(v.x) || 0, det = (v.p !== '' || v.s !== '' || v.x !== '') && Math.round(p * lot + s * k + x) === d.count;
+        d.bp = det ? p : null; d.bs = det ? s : null; d.bx = det ? x : null; }
       if (v.t !== '' && Number(v.t) >= 0 && Number(v.t) !== b0.threshold) { d.threshold = Number(v.t); ch = true; }
       if (ch) { emit('block', d); n++; }
     }
