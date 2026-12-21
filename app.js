@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-21-g';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-21-h';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -235,7 +235,7 @@
     if (!RES.length) return hero();
     const c = counts();
     return `<div class="row inv-bar"><span class="sp muted">${c.todo ? c.todo + ' bloc(s) pas encore comptés' : 'Tous les blocs sont comptés'}</span><button class="btn primary big" data-act="inv-open">📝 Faire l'inventaire</button></div><div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="catf"><option value="all">Tous les types</option>${catOrder().map(id => `<option value="${id}">${catLabel(id)}</option>`).join('')}</select><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option><option value="type">Trier : type (ordre du shop)</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
-      <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th class="hm">Remplissage</th><th class="num hm">Seuil (stacks)</th><th class="num hm">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
+      <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th class="hm">Remplissage</th><th class="num hm">Seuil</th><th class="num hm">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
   };
   function stockRows() {
     let L = RES.filter(r => (UI.filter === 'all' || r.status === UI.filter || (UI.filter === 'recount' && r.status === 'nodate')) && (!UI.q || nm(r.name).includes(nz(UI.q))) && (UI.cat === 'all' || r.cat === UI.cat));
@@ -245,7 +245,7 @@
     $('#stock-body').innerHTML = L.length ? L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${bn(r.name)}</span><span class="sub">${catInfo(r.cat).emoji} ${e(catInfo(r.cat).label)} · stack de ${r.stack}${r.pending ? ' · <b>+' + fmt(r.pending) + ' en commande</b>' : ''}</span></td>
       <td class="num">${r.stock == null ? '—' : fmt(r.stock)}</td><td class="num">${r.stacks == null ? '—' : nf1.format(r.stacks)}</td>
       <td class="hm">${r.fill == null ? '' : `<div class="bar ${r.status}"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div>`}</td>
-      <td class="num hm">${fmt(r.thrStacks)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num hm">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
+      <td class="num hm">${thrTxt(r)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num hm">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
       : `<tr><td colspan="7" class="empty">Aucun bloc ne correspond.</td></tr>`;
   }
   P.stock.after = () => { $('#sort').value = UI.sort; $('#catf').value = UI.cat; $('#catf').onchange = ev => { UI.cat = ev.target.value; stockRows(); }; stockRows(); $('#q').oninput = ev => { UI.q = ev.target.value; stockRows(); }; $('#sort').onchange = ev => { UI.sort = ev.target.value; stockRows(); }; };
@@ -255,19 +255,27 @@
     <div class="mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}" title="Vide ou inchangé = heure à laquelle tu as saisi chaque bloc"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
     <p class="hint mt">Astuce : chaque bloc est daté à l'instant où tu le saisis (tu peux forcer une date ci-dessus). Seules les ventes et achats <i>après</i> ce moment sont retirés / ajoutés au stock.</p>
     <div class="pills" id="icats" style="margin-bottom:12px"><button class="pill ${UI.icat === 'all' ? 'on' : ''}" data-act="icat" data-c="all">Tous</button>${catOrder().filter(id => RES.some(r => r.cat === id)).map(id => `<button class="pill ${UI.icat === id ? 'on' : ''}" data-act="icat" data-c="${id}">${catLabel(id)} (${RES.filter(r => r.cat === id).length})</button>`).join('')}</div>
-    <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>
+    <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>
     <div class="dlg-foot"><button type="button" class="btn" data-act="close">Fermer</button></div>`;
   };
   let INVOPEN = false;
   function openInv() { if (!RES.length) return; INVOPEN = true; modal(invHtml(), true); invAfter(); }
   let INV = {};
   function snapInv() {
-    $$('#inv-body tr[data-n]').forEach(tr => { const n = tr.dataset.n, g = x => $('[data-' + x + ']', tr).value, v = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') };
+    $$('#inv-body tr[data-n]').forEach(tr => { const n = tr.dataset.n, g = x => $('[data-' + x + ']', tr).value, v = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), tu: g('tu'), p: g('p'), l: g('l') };
       if (tr.dataset.dirty) { v.ts = (INV[n] && INV[n].ts) || +tr.dataset.ts || Date.now(); v.d = 1; INV[n] = v; } else delete INV[n]; });
   }
+  /* Seuil : stocké en stacks, mais affichable (et saisissable) en stacks ou en lots de vente, au choix par bloc */
+  const lotOf = r => (S.blocks[r.name] || {}).lot || r.stack;
+  const thuOf = r => (S.blocks[r.name] || {}).thu === 'lot' ? 'lot' : 'stack';
+  const r2 = x => Math.round(x * 100) / 100;
+  const toUnit = (st, r, u, lot) => r2(u === 'lot' ? st * r.stack / (lot || lotOf(r)) : st);
+  const fromUnit = (v, r, u, lot) => u === 'lot' ? v * (lot || lotOf(r)) / r.stack : v;
+  const thrTxt = r => { const u = thuOf(r), v = toUnit(r.thrStacks, r, u); return nf1.format(v) + (u === 'lot' ? ' lot' : ' stack') + (v > 1 ? 's' : ''); };
+  const uOpts = u => `<option value="stack" ${u === 'stack' ? 'selected' : ''}>stacks</option><option value="lot" ${u === 'lot' ? 'selected' : ''}>lots</option>`;
   /* ce qui a déjà été compté revient dans les cases (détail panneau / tonneau si on l'a gardé, sinon le total est réparti en stacks + vrac) */
   function prefill(b, k) {
-    const o = { u: '', s: '', x: '', t: b.threshold != null ? String(b.threshold) : '', p: '', l: b.lot != null ? String(b.lot) : '' };
+    const o = { u: '', s: '', x: '', t: b.threshold != null ? String(toUnit(b.threshold, { stack: k }, b.thu === 'lot' ? 'lot' : 'stack', b.lot || k)) : '', tu: b.thu === 'lot' ? 'lot' : 'stack', p: '', l: b.lot != null ? String(b.lot) : '' };
     if (b.count != null) { o.u = String(b.count);
       if (b.bp != null || b.bs != null || b.bx != null) { o.p = b.bp ? String(b.bp) : ''; o.s = b.bs ? String(b.bs) : ''; o.x = b.bx ? String(b.bx) : ''; }
       else { o.s = Math.floor(b.count / k) ? String(Math.floor(b.count / k)) : ''; o.x = b.count % k ? String(b.count % k) : ''; } }
@@ -279,7 +287,7 @@
       <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
       <td data-label="Tonneau (stacks + unités en vrac)"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:84px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:84px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
       <td data-label="Total unités"><input type="number" min="0" step="1" class="num-in" data-u value="${e(k.u)}"></td>
-      <td data-label="Seuil (stacks)"><input type="number" min="0" step="1" class="num-in" data-t placeholder="${r.thrStacks}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"></td></tr>`; };
+      <td data-label="Seuil"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="any" class="num-in" style="width:72px" data-t data-thr="${r.thrStacks}" placeholder="${toUnit(r.thrStacks, r, k.tu, Number(k.l) || lotOf(r))}${r.thrAuto ? ' (auto)' : ''}" value="${e(k.t)}"><select data-tu class="field" style="width:auto;padding:6px">${uOpts(k.tu)}</select></div></td></tr>`; };
   function invRows() {
     snapInv();
     const q = nz(val('iq')), only = $('#only').checked; UI.scount = only;
@@ -295,6 +303,8 @@
     invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows; $('#ct').oninput = () => { $('#ct').dataset.m = '1'; };
     $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.n) return; tr.dataset.dirty = '1'; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
       if (!tr.dataset.ts) tr.dataset.ts = Date.now();
+      if (ev.target.hasAttribute('data-tu')) { const ti = g('t'), nu = ev.target.value, old = nu === 'lot' ? 'stack' : 'lot', lt = Number(g('l').value) || k;
+        if (ti.value !== '') ti.value = String(toUnit(fromUnit(Number(ti.value), { stack: k }, old, lt), { stack: k }, nu, lt)); const th = Number(ti.dataset.thr); ti.placeholder = toUnit(th, { stack: k }, nu, lt) + (ti.placeholder.includes('auto') ? ' (auto)' : ''); return; }
       if (ev.target.hasAttribute('data-u') || ev.target.hasAttribute('data-t')) return;
       if (!tr.dataset.ts) tr.dataset.ts = Date.now(); const lot = Number(g('l').value) || k, p = g('p').value, s = g('s').value, x = g('x').value;
       g('u').value = (p === '' && s === '' && x === '') ? '' : String(Math.round((Number(p) || 0) * lot + (Number(s) || 0) * k + (Number(x) || 0))); };
@@ -310,7 +320,8 @@
       if (v.u !== '' && Number(v.u) >= 0 && (b0.count == null || Number(v.u) !== b0.count || moved)) { d.count = Number(v.u); d.countT = manual ? T0 : (v.ts || Date.now()); ch = true;
         const p = Number(v.p) || 0, s = Number(v.s) || 0, x = Number(v.x) || 0, det = (v.p !== '' || v.s !== '' || v.x !== '') && Math.round(p * lot + s * k + x) === d.count;
         d.bp = det ? p : null; d.bs = det ? s : null; d.bx = det ? x : null; }
-      if (v.t !== '' && Number(v.t) >= 0 && Number(v.t) !== b0.threshold) { d.threshold = Number(v.t); ch = true; }
+      if (v.tu !== (b0.thu === 'lot' ? 'lot' : 'stack')) { d.thu = v.tu === 'lot' ? 'lot' : null; ch = true; }
+      if (v.t !== '' && Number(v.t) >= 0) { const st = r2(fromUnit(Number(v.t), { stack: k }, v.tu, lot)); if (b0.threshold == null || Math.abs(st - b0.threshold) > 0.005) { d.threshold = st; ch = true; } }
       if (ch) { emit('block', d); n++; }
     }
     INV = {}; INVOPEN = false; commit(n ? `✅ ${n} bloc(s) enregistré(s)` : 'Rien n\'a changé');
@@ -658,7 +669,7 @@
     const pS = sq ? sg / sq : 0, pB = bq ? bg / bq : 0, ords = S.orders.filter(o => o.bloc === name).sort((a, b) => b.t - a.t), refs = S.refills.filter(x => x.bloc === name).sort((a, b) => b.t - a.t);
     PF = { kind: 'bloc', name, A, ls, cl, sel };
     return `<div class="card"><div class="row"><h2 class="sp" style="font-size:24px;margin:0">📦 ${bn(name)}</h2>${tag(r.status)}<span class="tag auto" style="font-size:13px;padding:3px 10px">${catLabel(r.cat)}</span><button class="btn" data-act="edit-block" data-n="${e(name)}">✏️ Compter / modifier</button></div>
-    <p class="muted">Stack de ${r.stack}${b.lot ? ' · lot de vente : ' + b.lot : ''} · seuil ${fmt(r.thrStacks)} stacks${r.thrAuto ? ' (auto)' : ''} · capacité ${fmt(r.maxUnits)} unités${ls.length ? ' · première transaction le ' + dShort(A.first) : ''}</p></div>
+    <p class="muted">Stack de ${r.stack}${b.lot ? ' · lot de vente : ' + b.lot : ''} · seuil ${thrTxt(r)}${r.thrAuto ? ' (auto)' : ''} · capacité ${fmt(r.maxUnits)} unités${ls.length ? ' · première transaction le ' + dShort(A.first) : ''}</p></div>
     <div class="grid g5 mt">${kpi(r.status === 'order' ? 'red' : r.status === 'watch' ? 'orange' : 'green', 'Stock actuel', r.stock == null ? '—' : fmt(r.stock), r.stock == null ? 'pas encore compté' : nf1.format(r.stacks) + ' stacks · ' + Math.round(r.fill * 100) + ' % plein')}${kpi('orange', 'Jours restants', r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft), `≈ ${nf1.format(r.perDay)} vendus / jour`)}${kpi('violet', 'En commande', fmt(r.pending), r.pending ? nf1.format(r.pending / r.stack) + ' stacks en attente' : 'rien en attente')}${kpi('green', 'Chiffre d\'affaires', gold(sg), `${fmt(sq)} unités vendues` + (blocks.length ? ` · n°${rankOf(blocks, 'v', name)} sur ${blocks.length}` : ''))}${kpi('', 'Dépensé en achats', gold(bg), `${fmt(bq)} unités rachetées aux joueurs`)}
     ${kpi('gold', 'Prix de vente actuel', lastV ? nf2.format(lastV.pu) + ' g' : '—', pS ? `moyenne : ${nf2.format(pS)} g / unité` : '')}${kpi('', 'Prix d\'achat moyen', pB ? nf2.format(pB) + ' g' : '—', pS && pB ? `marge : ${nf2.format(pS - pB)} g / unité` : 'pas de rachat')}${kpi('grey', 'Ventes sur 30 jours', fmt(r.sales30), 'unités')}${kpi('violet', 'Clients différents', fmt(cl.size), 'ont acheté ce bloc')}${kpi((sg - bg - sumCost(refs)) >= 0 ? 'gold' : 'red', 'Bénéfice du bloc', gold(sg - bg - sumCost(refs)), `ventes − achats − réappros (${gold(sumCost(refs))})`)}</div>
     ${ls.length ? blockExtra(name, ls, A, r) : ''}
@@ -832,13 +843,13 @@
     ${r.stock != null ? `<div class="callout mt">Stock estimé : <b>${fmt(r.stock)}</b> unités (${nf1.format(r.stacks)} stacks) = comptage ${fmt(b.count)} + achats ${fmt(r.buys)} + réappros ${fmt(r.ref)} − ventes ${fmt(r.sales)}</div>` : ''}
     <label class="f">Type de bloc <small>— classé automatiquement, change-le si besoin</small></label><select class="field" id="m-cat"><option value="">Automatique (${e(catInfo(C.catOf(name)).label)})</option>${C.CATS.map(c => `<option value="${c.id}" ${b.cat === c.id ? 'selected' : ''}>${c.emoji} ${c.label}</option>`).join('')}</select>
     <div class="grid g2"><div><label class="f">Quantité comptée (unités)</label><input class="field" id="m-c" type="number" min="0" value="${e(b.count)}"></div><div><label class="f">Date du comptage</label><input class="field" id="m-t" type="datetime-local" value="${b.countT ? localInput(b.countT) : localInput(Date.now())}"></div>
-    <div><label class="f">Seuil (en stacks) <small>— vide = automatique (${C.autoThreshold(BYB.get(name) || [], r.stack, S.settings, LAST)})</small></label><input class="field" id="m-s" type="number" min="0" value="${e(b.threshold)}"></div><div><label class="f">Taille d'une stack <small>— vide = automatique (${C.autoStack(name)})</small></label><input class="field" id="m-k" type="number" min="1" value="${e(b.stack)}"></div></div>
+    <div><label class="f">Seuil <small>— vide = automatique (${C.autoThreshold(BYB.get(name) || [], r.stack, S.settings, LAST)})</small></label><div class="row" style="flex-wrap:nowrap;gap:6px"><input class="field" id="m-s" type="number" min="0" step="any" value="${b.threshold != null ? toUnit(b.threshold, r, thuOf(r)) : ''}"><select class="field" id="m-su" style="width:auto">${uOpts(thuOf(r))}</select></div></div><div><label class="f">Taille d'une stack <small>— vide = automatique (${C.autoStack(name)})</small></label><input class="field" id="m-k" type="number" min="1" value="${e(b.stack)}"></div></div>
     ${ls.length ? `<label class="f">Dernières transactions</label><table class="tbl">${ls.map(l => `<tr><td>${dFmt(l.t)}</td><td>${l.ty === 'V' ? 'Vente' : 'Achat'}</td><td class="num">${fmt(l.q)}</td><td>${e(l.p)}</td></tr>`).join('')}</table>` : ''}
     <div class="dlg-foot"><button type="button" class="btn" data-act="close">Fermer</button><button type="button" class="btn primary" data-act="save-block" data-n="${e(name)}">Enregistrer</button></div>`);
   }
   function saveBlock(name) {
     const d = { n: name }, set = (k, v) => { d[k] = v === '' ? null : Number(v); };
-    set('count', val('m-c')); set('threshold', val('m-s')); set('stack', val('m-k')); if (val('m-c') !== '') d.countT = new Date(val('m-t')).getTime() || Date.now();
+    set('count', val('m-c')); set('threshold', val('m-s')); { const r = resOf(name), u = val('m-su'); if (d.threshold != null && r) d.threshold = r2(fromUnit(d.threshold, r, u)); d.thu = u === 'lot' ? 'lot' : null; } set('stack', val('m-k')); if (val('m-c') !== '') d.countT = new Date(val('m-t')).getTime() || Date.now();
     for (const k of ['count', 'threshold']) if (d[k] != null && !(d[k] >= 0)) d[k] = null; if (d.stack != null && !(d.stack >= 1)) d.stack = null;
     d.cat = val('m-cat') || null; emit('block', d); commit('✅ Enregistré');
   }
