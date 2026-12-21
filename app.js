@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-21-e';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-21-f';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -102,7 +102,7 @@
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; }
     finally { pulling = false; }
   }
-  const busy = () => cur === 'inventaire' || dlg.open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+  const busy = () => dlg.open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
   function askName(force) {
     if (!force && SY.who) return;
     modal(`<h2>👋 Bienvenue !</h2><p class="muted">Comment tu t'appelles ? Ton nom s'affichera à côté de ce que tu fais (comptages, commandes…) pour que les autres s'y retrouvent.</p><input class="field" id="nm" maxlength="30" placeholder="Ton prénom ou pseudo" value="${e(SY.who)}" style="margin-top:14px"><div class="dlg-foot"><button type="button" class="btn primary big" data-act="set-name">C'est parti</button></div>`);
@@ -166,6 +166,7 @@
   function modal(html, wide) { $('#dlg-body').innerHTML = html; dlg.classList.toggle('wide', !!wide); if (!dlg.open) dlg.showModal ? dlg.showModal() : dlg.setAttribute('open', ''); }
   function closeModal() { dlg.close ? dlg.close() : dlg.removeAttribute('open'); }
   dlg.addEventListener('click', ev => { if (ev.target === dlg) closeModal(); });
+  dlg.addEventListener('close', () => { if (INVOPEN) { INVOPEN = false; try { snapInv(); } catch (_) { } } });
   function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).catch(() => { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (_) { } t.remove(); }).then(() => { }); toast('📋 Copié !'); }
   function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
   const bn = n => e(n) + (frn(n) ? ' <span class="fr">(' + e(frn(n)) + ')</span>' : '');
@@ -204,14 +205,14 @@
   P.accueil = () => {
     if (!LOGS.length) return hero() + `<div class="card mt"><h2>Comment ça marche ?</h2><div class="steps mt">
       <div class="step"><div><b>Charge tes logs</b><br><span class="muted">Dans Google Sheets : onglet « Logs » → Fichier → Télécharger → CSV. Puis dépose-le ici.</span></div></div>
-      <div class="step"><div><b>Fais ton premier inventaire</b><br><span class="muted">Va dans « Faire l'inventaire », compte tes coffres et note les chiffres. Le site calcule ensuite tout seul.</span></div></div>
+      <div class="step"><div><b>Fais ton premier inventaire</b><br><span class="muted">Va dans « Stock », clique sur « Faire l'inventaire », compte tes coffres et note les chiffres. Le site calcule ensuite tout seul.</span></div></div>
       <div class="step"><div><b>Regarde « À commander »</b><br><span class="muted">Le site te dit quels blocs sont presque épuisés et combien en remettre.</span></div></div></div></div>`;
     const c = counts(), total = RES.length, counted = total - c.todo;
     const urgent = RES.filter(r => r.status === 'order').sort((a, b) => a.fill - b.fill).slice(0, 8);
     const k = (cl, t, n, s, f) => `<a class="card kpi ${cl}" href="#/stock" data-act="goto" data-f="${f}"><small>${t}</small><b>${fmt(n)}</b><span>${s}</span></a>`;
     const day = ALL.dayList.slice(-1)[0];
     return `<div class="grid g5">${k('red', 'À commander', c.order, 'sous le seuil', 'order')}${k('orange', 'À surveiller', c.watch, 'bientôt bas', 'watch')}${k('green', 'Stock OK', c.ok, 'rien à faire', 'ok')}${k('violet', 'À recompter', c.recount + c.nodate, 'chiffres douteux', 'recount')}${k('grey', 'Pas encore comptés', c.todo, `sur ${fmt(total)} blocs`, 'todo')}</div>
-    ${counted < total * 0.2 ? `<div class="callout mt">👋 <b>Prochaine étape :</b> fais ton premier inventaire (menu « Faire l'inventaire »). Tant qu'un bloc n'est pas compté, le site ne peut pas dire combien il en reste.</div>` : ''}
+    ${counted < total * 0.2 ? `<div class="callout mt">👋 <b>Prochaine étape :</b> fais ton premier inventaire (page Stock, bouton « Faire l'inventaire »). Tant qu'un bloc n'est pas compté, le site ne peut pas dire combien il en reste.</div>` : ''}
     ${momentHtml()}
     <div class="grid g2 mt"><div class="card"><h2>🚨 Les plus urgents</h2><p class="hint">Ces blocs sont sous leur seuil.</p>
       ${urgent.length ? urgent.map(r => `<div class="urgent"><div class="sp"><span class="name" data-block="${e(r.name)}">${bn(r.name)}</span><span class="sub">${fmt(r.stock)} en stock · seuil ${fmt(r.thrUnits)}</span></div><div class="bar order"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div><b>+${fmt(r.toOrderStacks)} stacks</b></div>`).join('') + `<div class="mt"><a class="btn primary" href="#/commande">Voir toute la liste</a></div>` : `<div class="empty">${counted ? '🎉 Rien d\'urgent pour le moment.' : 'Compte tes blocs pour voir les urgences ici.'}</div>`}</div>
@@ -233,7 +234,7 @@
   P.stock = () => {
     if (!RES.length) return hero();
     const c = counts();
-    return `<div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="catf"><option value="all">Tous les types</option>${catOrder().map(id => `<option value="${id}">${catLabel(id)}</option>`).join('')}</select><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option><option value="type">Trier : type (ordre du shop)</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
+    return `<div class="row inv-bar"><span class="sp muted">${c.todo ? c.todo + ' bloc(s) pas encore comptés' : 'Tous les blocs sont comptés'}</span><button class="btn primary big" data-act="inv-open">📝 Faire l'inventaire</button></div><div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="catf"><option value="all">Tous les types</option>${catOrder().map(id => `<option value="${id}">${catLabel(id)}</option>`).join('')}</select><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option><option value="type">Trier : type (ordre du shop)</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
       <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th class="hm">Remplissage</th><th class="num hm">Seuil (stacks)</th><th class="num hm">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
   };
   function stockRows() {
@@ -249,20 +250,23 @@
   }
   P.stock.after = () => { $('#sort').value = UI.sort; $('#catf').value = UI.cat; $('#catf').onchange = ev => { UI.cat = ev.target.value; stockRows(); }; stockRows(); $('#q').oninput = ev => { UI.q = ev.target.value; stockRows(); }; $('#sort').onchange = ev => { UI.sort = ev.target.value; stockRows(); }; };
 
-  P.inventaire = () => {
-    if (!RES.length) return hero();
-    return `<details class="callout"><summary style="cursor:pointer"><b>📝 Comment faire ?</b> <span class="muted">(clique pour lire)</span></summary><p style="margin-top:8px"> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</p></details>
-    <div class="card mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}" title="Vide ou inchangé = heure à laquelle tu as saisi chaque bloc"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
+  const invHtml = () => {
+    return `<h2>📝 Faire l'inventaire</h2><details class="callout"><summary style="cursor:pointer"><b>📝 Comment faire ?</b> <span class="muted">(clique pour lire)</span></summary><p style="margin-top:8px"> Compte ce qu'il y a dans les coffres d'un shop, remplis ce que tu vois : les <b>lots sur le panneau</b> du shop (le coffre fermé) et/ou les <b>stacks du tonneau</b> (+ les unités en vrac s'il en manque, ex. 5 stacks + 28). Le total en unités se calcule tout seul. Si le shop vend par lot de 48, écris 48 dans « Lot de vente » (c'est mémorisé), puis clique sur « Enregistrer ». Tu peux ne remplir que quelques blocs à la fois.</p></details>
+    <div class="mt"><div class="row"><label><b>Date du comptage :</b> <input type="datetime-local" id="ct" value="${localInput(Date.now())}" title="Vide ou inchangé = heure à laquelle tu as saisi chaque bloc"></label><input class="search" id="iq" placeholder="🔎 Chercher un bloc…"><label><input type="checkbox" id="only" ${UI.scount ? 'checked' : ''}> Seulement les blocs pas encore comptés</label><span class="sp"></span><button class="btn primary big" data-act="save-count">💾 Enregistrer le comptage</button></div>
     <p class="hint mt">Astuce : chaque bloc est daté à l'instant où tu le saisis (tu peux forcer une date ci-dessus). Seules les ventes et achats <i>après</i> ce moment sont retirés / ajoutés au stock.</p>
     <div class="pills" id="icats" style="margin-bottom:12px"><button class="pill ${UI.icat === 'all' ? 'on' : ''}" data-act="icat" data-c="all">Tous</button>${catOrder().filter(id => RES.some(r => r.cat === id)).map(id => `<button class="pill ${UI.icat === id ? 'on' : ''}" data-act="icat" data-c="${id}">${catLabel(id)} (${RES.filter(r => r.cat === id).length})</button>`).join('')}</div>
-    <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>`;
+    <div class="scroll"><table class="tbl stackm"><thead><tr><th>Bloc</th><th class="num">Déjà compté</th><th>Lot de vente <small>(unités)</small></th><th>Lots sur le panneau</th><th>Tonneau (stacks + unités en vrac)</th><th>= Total unités</th><th>Seuil (stacks)</th></tr></thead><tbody id="inv-body"></tbody></table></div></div>
+    <div class="dlg-foot"><button type="button" class="btn" data-act="close">Fermer</button></div>`;
   };
+  let INVOPEN = false;
+  function openInv() { if (!RES.length) return; INVOPEN = true; modal(invHtml(), true); invAfter(); }
   let INV = {};
   function snapInv() {
     $$('#inv-body tr[data-n]').forEach(tr => { const n = tr.dataset.n, g = x => $('[data-' + x + ']', tr).value, v = { u: g('u'), s: g('s'), x: g('x'), t: g('t'), p: g('p'), l: g('l') };
-      if (v.u !== '' || v.s !== '' || v.x !== '' || v.t !== '' || v.p !== '' || (v.l !== '' && Number(v.l) !== (S.blocks[n] || {}).lot)) { v.ts = (INV[n] && INV[n].ts) || +tr.dataset.ts || Date.now(); INV[n] = v; } else delete INV[n]; });
+      const b = S.blocks[n] || {};
+      if ((v.u !== '' && Number(v.u) !== b.count) || v.s !== '' || v.x !== '' || v.p !== '' || (v.t !== '' && Number(v.t) !== b.threshold) || (v.l !== '' && Number(v.l) !== b.lot)) { v.ts = (INV[n] && INV[n].ts) || +tr.dataset.ts || Date.now(); INV[n] = v; } else delete INV[n]; });
   }
-  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || { u: '', s: '', x: '', t: '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"${k.ts ? ' data-ts="' + k.ts + '"' : ''}><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
+  const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || { u: b.count != null ? String(b.count) : '', s: '', x: '', t: b.threshold != null ? String(b.threshold) : '', p: '', l: b.lot != null ? b.lot : '' }; return `<tr data-n="${e(r.name)}" data-k="${r.stack}"${k.ts ? ' data-ts="' + k.ts + '"' : ''}><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
       <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
       <td data-label="Lot de vente (unités)"><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
       <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
@@ -280,7 +284,7 @@
     }
     $('#inv-body').innerHTML = html || `<tr><td colspan="7" class="empty">Aucun bloc.</td></tr>`;
   }
-  P.inventaire.after = () => {
+  const invAfter = () => {
     invRows(); $('#iq').oninput = invRows; $('#only').onchange = invRows; $('#ct').oninput = () => { $('#ct').dataset.m = '1'; };
     $('#inv-body').oninput = ev => { const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.n) return; const k = +tr.dataset.k, g = x => $('[data-' + x + ']', tr);
       if (!tr.dataset.ts) tr.dataset.ts = Date.now();
@@ -294,11 +298,12 @@
     for (const name of Object.keys(INV)) {
       const v = INV[name], d = { n: name }; let ch = false;
       if (v.l !== '' && Number(v.l) !== (S.blocks[name] || {}).lot) { d.lot = Number(v.l); ch = true; }
-      if (v.u !== '' && Number(v.u) >= 0) { d.count = Number(v.u); d.countT = manual ? T0 : (v.ts || Date.now()); n++; ch = true; }
-      if (v.t !== '' && Number(v.t) >= 0) { d.threshold = Number(v.t); ch = true; }
-      if (ch) emit('block', d);
+      const b0 = S.blocks[name] || {}, rec = v.s !== '' || v.x !== '' || v.p !== '';
+      if (v.u !== '' && Number(v.u) >= 0 && (rec || Number(v.u) !== b0.count)) { d.count = Number(v.u); d.countT = manual ? T0 : (v.ts || Date.now()); ch = true; }
+      if (v.t !== '' && Number(v.t) >= 0 && Number(v.t) !== b0.threshold) { d.threshold = Number(v.t); ch = true; }
+      if (ch) { emit('block', d); n++; }
     }
-    INV = {}; commit(`✅ ${n} bloc(s) enregistré(s)`);
+    INV = {}; INVOPEN = false; commit(n ? `✅ ${n} bloc(s) enregistré(s)` : 'Rien n\'a changé');
   }
 
   P.commande = () => {
@@ -366,7 +371,7 @@
 
   function stockSection() {
     const c = counts(), counted = RES.filter(r => r.stock != null);
-    if (!counted.length) return `<div class="callout mt">📦 <b>État du stock :</b> les statistiques de stock apparaîtront dès que tu auras compté quelques blocs (menu « Faire l'inventaire »).</div>`;
+    if (!counted.length) return `<div class="callout mt">📦 <b>État du stock :</b> les statistiques de stock apparaîtront dès que tu auras compté quelques blocs (page Stock, bouton « Faire l'inventaire »).</div>`;
     const fill = counted.reduce((a, r) => a + Math.min(1, Math.max(0, r.fill)), 0) / counted.length, tot = counted.reduce((a, r) => a + Math.max(0, r.stacks), 0), out = counted.filter(r => r.stock <= 0).length;
     return `<h2 style="margin:26px 0 12px;font-size:19px">📦 État du stock (aujourd'hui)</h2>
     <div class="grid g5">${kpi('green', 'Blocs comptés', fmt(counted.length), `sur ${fmt(RES.length)} blocs`)}${kpi('', 'Remplissage moyen', Math.round(fill * 100) + ' %', 'des shops comptés')}${kpi('gold', 'Stacks en stock', fmt(tot), `≈ ${nf1.format(tot / 54)} double-coffres`)}${kpi('red', 'Sous le seuil', fmt(c.order), `${fmt(c.watch)} à surveiller`)}${kpi('grey', 'En rupture', fmt(out), 'stock à zéro ou moins')}</div>
@@ -803,7 +808,7 @@
     <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
     <div class="card"><h2>🎁 Items du serveur (têtes)</h2>${headsCard()}</div>
-    <div class="card"><h2>🗂️ Types de blocs</h2><p class="hint">Mets les types dans <b>l'ordre où ton shop est rangé</b> : la page « Faire l'inventaire » suivra cet ordre, pour que tu fasses le tour une seule fois. Chaque bloc est classé automatiquement ; pour changer le type d'un bloc, clique sur son nom dans l'inventaire.</p>
+    <div class="card"><h2>🗂️ Types de blocs</h2><p class="hint">Mets les types dans <b>l'ordre où ton shop est rangé</b> : la fenêtre « Faire l'inventaire » (page Stock) suivra cet ordre, pour que tu fasses le tour une seule fois. Chaque bloc est classé automatiquement ; pour changer le type d'un bloc, clique sur son nom dans l'inventaire.</p>
     ${catOrder().map((id, i, o) => `<div class="urgent"><div class="sp">${catLabel(id)} <span class="muted">· ${RES.filter(r => r.cat === id).length} blocs</span></div><button class="btn sm" data-act="cat-up" data-c="${id}" ${i ? '' : 'disabled'}>↑</button><button class="btn sm" data-act="cat-down" data-c="${id}" ${i < o.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('')}
     <button class="btn mt" data-act="cat-reset">Remettre l'ordre par défaut</button></div>
     <div class="card"><h2>💾 Sauvegarde</h2><p class="hint">✅ Tes comptages, seuils, commandes et réapprovisionnements sont déjà enregistrés en ligne (onglet « Partage » du Google Sheet) et partagés avec l\'équipe. Ce fichier est seulement une copie de secours facultative.</p>
@@ -857,7 +862,7 @@
   /* titres et boutons sans emoji de tête : plus sobre */
   const EMO = /^[\p{Extended_Pictographic}\uFE0F\u200d]+\s*/u;
   function deEmoji(root) { root.querySelectorAll('h2,h3,.btn:not(.ghost),.callout,.hero h2').forEach(el => { const n = el.firstChild; if (n && n.nodeType === 3 && EMO.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(EMO, ''); }); }
-  function route() { cur = (location.hash.replace(/^#\/?/, '') || 'accueil'); if (!P[cur]) cur = 'accueil'; window.scrollTo(0, 0); render(); }
+  function route() { cur = (location.hash.replace(/^#\/?/, '') || 'accueil'); if (cur === 'inventaire') { history.replaceState(null, '', '#/stock'); cur = 'stock'; setTimeout(openInv, 0); } if (!P[cur]) cur = 'accueil'; window.scrollTo(0, 0); render(); }
   document.addEventListener('change', ev => { const i = ev.target.closest && ev.target.closest('.cost-in'); if (!i) return; emit('cost', { id: i.dataset.id, cost: costVal(i.value) }); commit('✅ Coût enregistré'); });
   window.addEventListener('hashchange', route);
 
@@ -879,7 +884,7 @@
     'order-recv': el => recvOrder(el.dataset.id), 'order-undo': el => undoOrder(el.dataset.id),
     'order-del': el => { if (!confirm('Supprimer cette commande ?')) return; emit('order_del', { id: el.dataset.id }); commit(); }, pick: () => pickFile((t, n) => ingest(t, 'fichier ' + n)), demo: () => { if (LOGS.length && !confirm('Remplacer tes vraies données par des données d\'exemple ? (les vraies reviendront toutes seules à la prochaine actualisation)')) return; ingest(demoCSV(), 'demo'); },
     goto: el => { UI.filter = el.dataset.f; },
-    filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount,
+    filter: el => { UI.filter = el.dataset.f; render(); }, 'save-count': saveCount, 'inv-open': openInv,
     period: el => { UI.period = +el.dataset.d; render(); }, bucket: el => { UI.bucket = el.dataset.b; render(); },
     pg: el => { UI.page += +el.dataset.d; searchRows(); },
     'copy-order': () => { const L = RES.filter(r => (r.status === 'order' || r.status === 'watch') && r.rest > 0).sort(byCat); if (!L.length) return toast('Rien à commander pour le moment.'); copy('Hi, would like to order :\n' + L.map(r => { const d = Math.max(1, Math.round(r.rest / (C.DUB * r.stack))); return `- ${d} dub${d > 1 ? 's' : ''} of ${r.name.toLowerCase()}`; }).join('\n')); },
