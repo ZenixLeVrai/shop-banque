@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-21-h';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-26-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -809,10 +809,12 @@
   function headUnknown() { const m = new Map(); for (const l of LOGS) if (C.isHeadName(l.b)) { const u = l.pu > 0 ? l.pu : (l.q ? l.g / l.q : 0), k = Math.round(u * 100) / 100, r = m.get(k) || { u: k, n: 0, q: 0 }; r.n++; r.q += l.q; m.set(k, r); } return Array.from(m.values()).sort((x, y) => y.n - x.n); }
   function headsCard() {
     const H = C.headsOf(S), unk = headUnknown();
-    return `<p class="hint">Dans les logs, ces 3 items arrivent sous le même nom (« HeadDatabase's Head »). Le site les sépare grâce au <b>prix unitaire</b> (vente ou rachat). Si un prix change, ajoute le nouveau ici. Plusieurs prix : sépare-les par une virgule (ex : 16, 18).</p>
+    const on = H.on;
+    return `<label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="hd-on" data-act="heads-toggle" ${on ? 'checked' : ''}> <b>Séparer les items du serveur</b></label>
+    ${on ? '' : '<p class="hint">Désactivé : tout reste regroupé sous « HeadDatabase\'s Head ». Les prix ci-dessous sont gardés pour quand tu réactiveras.</p>'}<p class="hint">Dans les logs, ces 3 items arrivent sous le même nom (« HeadDatabase's Head »). Le site les sépare grâce au <b>prix unitaire</b> (vente ou rachat). Si un prix change, ajoute le nouveau ici. Plusieurs prix : sépare-les par une virgule (ex : 16, 18).</p>
     ${Object.keys(C.HEAD_NAMES).map(k => `<label class="f">${C.HEAD_NAMES[k]} <small>— prix unitaires en g</small></label><input class="field" id="hd-${k}" value="${e(H[k].join(', '))}">`).join('')}
     <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="heads-save">Enregistrer les prix</button><button class="btn" data-act="heads-reset">Valeurs d'origine</button></div>
-    ${unk.length ? `<hr style="border:0;border-top:1px solid var(--border);margin:14px 0"><b>⚠️ Prix non reconnus</b><p class="hint">Ces lignes restent sous « HeadDatabase's Head ». Attribue chaque prix à l'item qui convient (ou c'est peut-être un 4ᵉ item : dis-le moi).</p>
+    ${!on ? '' : unk.length ? `<hr style="border:0;border-top:1px solid var(--border);margin:14px 0"><b>⚠️ Prix non reconnus</b><p class="hint">Ces lignes restent sous « HeadDatabase's Head ». Attribue chaque prix à l'item qui convient (ou c'est peut-être un 4ᵉ item : dis-le moi).</p>
     ${unk.slice(0, 12).map(r => `<div class="urgent"><div class="sp">${r.u} g l'unité <span class="muted">· ${r.n} lignes</span></div>${Object.keys(C.HEAD_NAMES).map(k => `<button class="btn sm" data-act="heads-add" data-k="${k}" data-u="${r.u}">${C.HEAD_NAMES[k]}</button>`).join('')}</div>`).join('')}` : '<p class="hint">✅ Tous les prix sont reconnus.</p>'}`;
   }
   P.reglages = () => `<div class="grid g2"><div class="card"><h2>📥 Données (logs)</h2>
@@ -894,6 +896,7 @@
     icat: el => { UI.icat = el.dataset.c; $$('#icats .pill').forEach(b => b.classList.toggle('on', b.dataset.c === UI.icat)); invRows(); },
     'cat-up': el => moveCat(el.dataset.c, -1), 'cat-down': el => moveCat(el.dataset.c, 1),
     'heads-save': () => { const H = {}; for (const k of Object.keys(C.HEAD_NAMES)) H[k] = val('hd-' + k).split(/[;,\s]+/).map(s => C.num(s)).filter(v => v > 0); emit('settings', { heads: H }); commit('✅ Prix enregistrés'); },
+    'heads-toggle': el => { emit('settings', { headSplit: !!el.checked }); commit(el.checked ? 'Items du serveur séparés' : 'Items du serveur regroupés'); },
     'heads-reset': () => { emit('settings', { heads: C.HEAD_DEF }); commit('Prix remis par défaut'); },
     'heads-add': el => { const H = C.headsOf(S), k = el.dataset.k, u = +el.dataset.u; H[k] = H[k].concat([u]); emit('settings', { heads: H }); commit('✅ ' + u + ' g ajouté à ' + C.HEAD_NAMES[k]); },
     'cat-reset': () => { emit('settings', { catOrder: [] }); commit('Ordre remis par défaut'); },
