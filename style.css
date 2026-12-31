@@ -190,3 +190,6 @@ dialog.wide{max-width:min(1320px,97vw);width:calc(100% - 24px)}
 .fr{color:var(--muted);font-weight:400;font-size:.92em}
 
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.nav-sep{margin:14px 12px 4px;padding-top:12px;border-top:1px solid rgba(255,255,255,.12);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#7f8b84}
+.tbl td.num{white-space:nowrap}

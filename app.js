@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2026-12-26-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2026-12-31-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -878,7 +878,7 @@
     $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === pg));
     const nb = $('#nav-badge'); nb.hidden = !c.order; nb.textContent = c.order;
     updateFoot();
-    const stale = LOGS.length && Date.now() - LAST > 2 * DAY;
+    const stale = pg !== 'banque' && LOGS.length && Date.now() - LAST > 2 * DAY;
     $('#banner').innerHTML = stale ? `<div class="callout warn" style="margin-bottom:18px">⏳ Les données s'arrêtent le <b>${dFmt(LAST)}</b>. Va dans <a href="#/reglages"><u>Réglages</u></a> pour les actualiser.</div>` : '';
     $('#page').innerHTML = P[pg](); if (P[pg].after) P[pg].after(); deEmoji($('#page'));
   }
@@ -938,6 +938,9 @@
   document.addEventListener('dragover', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (d) { ev.preventDefault(); d.classList.add('drag'); } });
   document.addEventListener('dragleave', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (d) d.classList.remove('drag'); });
   document.addEventListener('drop', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (!d) return; ev.preventDefault(); d.classList.remove('drag'); const f = ev.dataTransfer.files[0]; if (f) f.text().then(t => ingest(t, 'fichier ' + f.name)); });
+
+  /* Page « Banque » (fichier banque.js) */
+  if (window.BanqueModule) BanqueModule({ P, ACT, TITLES, $, $$, e, fmt, gold, kpi, IDB, SYNC_URL, C, css, addChart: c => CH.push(c), dShort, dFmt, render, softRender, toast, modal, download, cur: () => cur, onBoot: fn => fn() });
 
   /* Thème */
   const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('shopsite_theme', t); } catch (_) { } };
