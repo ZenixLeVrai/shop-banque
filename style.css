@@ -1,12 +1,13 @@
 @font-face{font-family:"Pixelify Sans";font-weight:500;font-display:swap;src:url(fonts/pixelify-sans-latin-500-normal.woff2) format("woff2")}
 @font-face{font-family:"Pixelify Sans";font-weight:700;font-display:swap;src:url(fonts/pixelify-sans-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Pixel Chiffres";font-weight:400 900;font-display:swap;size-adjust:118%;unicode-range:U+0030-0039;src:url(fonts/jersey-10-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:"Schibsted Grotesk";font-weight:400 900;font-display:swap;src:url(fonts/schibsted-grotesk-latin-wght-normal.woff2) format("woff2")}
 :root{
   --bg:#dfe3df;--surface:#f3f5f3;--surface2:#e8ebe8;--ink:#171b19;--text:#171b19;--muted:#59635d;--border:#c3cac5;--edge:#aab3ad;
   --primary:#1d6b58;--primary-soft:#d5e8e1;--deep:#171b19;--deep2:#101311;--gold:#e0a419;--on:#fff;
   --green:#2f8a5a;--green-soft:#d3eadc;--red:#c2432f;--red-soft:#f4d9d2;
   --orange:#d98a1c;--orange-soft:#f6e4c4;--violet:#6e56b8;--violet-soft:#e3ddf3;--grey:#79847d;--grey-soft:#dde2de;
-  --r:6px;--font:"Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--px:"Pixelify Sans","Schibsted Grotesk",system-ui,sans-serif;
+  --r:6px;--font:"Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--px:"Pixel Chiffres","Pixelify Sans","Schibsted Grotesk",system-ui,sans-serif;
 }
 :root[data-theme=dark]{
   --bg:#101311;--surface:#181c1a;--surface2:#1f2421;--ink:#e8ece9;--text:#e8ece9;--muted:#8d9791;--border:#2c3430;--edge:#3b453f;
