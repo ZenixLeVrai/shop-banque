@@ -35,7 +35,7 @@ window.BanqueModule = function (H) {
     BK.busy = true; let changed = false;
     try {
       if (force) { BK.txN = 0; BK.soN = 0; BK.moN = 0; BK.mo = {}; BK.tx = []; BK.so = []; BK.pibOk = false; }
-      const u = SYNC_URL + '?bank=1&bcode=' + encodeURIComponent(BK.code) + '&tx=' + BK.txN + '&so=' + BK.soN + '&mo=' + BK.moN + (BK.pibOk ? '' : '&pib=1') + '&_=' + Date.now();
+      const u = SYNC_URL + '?bank=1&bcode=' + encodeURIComponent(BK.code) + '&tx=' + BK.txN + '&so=' + BK.soN + '&mo=' + BK.moN + (BK.pibOk && Date.now() - (BK.pibT || 0) < 1200000 ? '' : '&pib=1') + '&_=' + Date.now();
       const r = await fetch(u); const j = await r.json();
       if (j.error === 'code' && !j.bank) { BK.err = 'Le script Google déployé ne connaît pas encore la page Banque. Dans Apps Script : remplace Code.gs par le nouveau fichier, puis Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer.'; BK.ok = false; BK.bad = 'script'; return false; }
       if (j.error === 'code') { BK.err = 'Code incorrect : il doit être identique à la propriété BANQUE_CODE du script.'; BK.ok = false; BK.bad = 'code'; return false; }
@@ -45,7 +45,7 @@ window.BanqueModule = function (H) {
       if (j.tx && j.tx.rows.length) { BK.tx = BK.tx.concat(j.tx.rows.map(rowTx)); BK.txN = BK.txN + j.tx.rows.length; changed = true; }
       if (j.so && j.so.rows.length) { BK.so = BK.so.concat(j.so.rows.map(rowSo)); BK.soN = BK.soN + j.so.rows.length; changed = true; }
       if (j.mo && j.mo.rows.length) { j.mo.rows.forEach(r => { BK.mo[r[0]] = r[1]; }); BK.moN += j.mo.rows.length; changed = true; }
-      if (j.pib && j.pib.length) { BK.pib = sortT(j.pib.map(rowPib)); BK.pibOk = true; changed = true; }
+      if (j.pib && j.pib.length) { const np = sortT(j.pib.map(rowPib)); if (np.length !== BK.pib.length) changed = true; BK.pib = np; BK.pibOk = true; BK.pibT = Date.now(); }
       if (changed) { sortT(BK.tx); sortT(BK.so); applyMo(); persist(); }
     } catch (err) { BK.err = 'Le script Google ne répond pas : ' + (err && err.message || err); BK.ok = false; }
     finally { BK.busy = false; }
