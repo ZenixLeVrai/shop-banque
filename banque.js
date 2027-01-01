@@ -11,9 +11,9 @@ window.BanqueModule = function (H) {
 
   /* ---------- Données ---------- */
   const K = { code: 'shopsite_bcode' };
-  const BK = { tx: [], so: [], pib: [], txN: 0, soN: 0, pibOk: false, code: '', err: '', etat: '', last: 0, loaded: false, busy: false };
+  const BK = { tx: [], so: [], pib: [], mo: {}, moN: 0, txN: 0, soN: 0, pibOk: false, code: '', err: '', etat: '', last: 0, loaded: false, busy: false };
   try { BK.code = localStorage.getItem(K.code) || ''; } catch (_) { }
-  const BU = { sec: 'vue', range: 0, bucket: 'week', ot: 'all', oq: '', omin: '', op: 0, js: 'net', jq: '', cat: 'out' };
+  const BU = { nomo: false, sec: 'vue', range: 0, bucket: 'week', ot: 'all', oq: '', omin: '', op: 0, js: 'net', jq: '', cat: 'out' };
   const SECS = [['vue', "Vue d'ensemble"], ['flux', 'Entrées et sorties'], ['ops', 'Opérations'], ['joueurs', 'Joueurs'], ['cats', 'Catégories'], ['rythme', 'Rythme'], ['richesse', 'Richesse nationale'], ['suivi', 'Suivi']];
 
   const T = s => C.parseDate(s);
@@ -25,16 +25,17 @@ window.BanqueModule = function (H) {
   async function loadLocal() {
     if (BK.loaded) return; BK.loaded = true;
     const s = await IDB.get('banque');
-    if (s && s.tx) { BK.tx = s.tx; BK.so = s.so || []; BK.pib = s.pib || []; BK.txN = s.txN || 0; BK.soN = s.soN || 0; BK.pibOk = !!(s.pib && s.pib.length); }
+    if (s && s.tx) { BK.tx = s.tx; BK.so = s.so || []; BK.pib = s.pib || []; BK.txN = s.txN || 0; BK.soN = s.soN || 0; BK.mo = s.mo || {}; BK.moN = s.moN || 0; BK.pibOk = !!(s.pib && s.pib.length); }
   }
-  const persist = () => IDB.set('banque', { tx: BK.tx, so: BK.so, pib: BK.pib, txN: BK.txN, soN: BK.soN });
+  const persist = () => IDB.set('banque', { tx: BK.tx, so: BK.so, pib: BK.pib, txN: BK.txN, soN: BK.soN, mo: BK.mo, moN: BK.moN });
+  const applyMo = () => { BK.tx.forEach(x => { if (Object.prototype.hasOwnProperty.call(BK.mo, x.id)) x.motif = BK.mo[x.id]; }); };
 
   async function pullB(force) {
     if (!BK.code || BK.busy) return false;
     BK.busy = true; let changed = false;
     try {
-      if (force) { BK.txN = 0; BK.soN = 0; BK.tx = []; BK.so = []; BK.pibOk = false; }
-      const u = SYNC_URL + '?bank=1&bcode=' + encodeURIComponent(BK.code) + '&tx=' + BK.txN + '&so=' + BK.soN + (BK.pibOk ? '' : '&pib=1') + '&_=' + Date.now();
+      if (force) { BK.txN = 0; BK.soN = 0; BK.moN = 0; BK.mo = {}; BK.tx = []; BK.so = []; BK.pibOk = false; }
+      const u = SYNC_URL + '?bank=1&bcode=' + encodeURIComponent(BK.code) + '&tx=' + BK.txN + '&so=' + BK.soN + '&mo=' + BK.moN + (BK.pibOk ? '' : '&pib=1') + '&_=' + Date.now();
       const r = await fetch(u); const j = await r.json();
       if (j.error === 'code' && !j.bank) { BK.err = 'Le script Google déployé ne connaît pas encore la page Banque. Dans Apps Script : remplace Code.gs par le nouveau fichier, puis Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer.'; BK.ok = false; BK.bad = 'script'; return false; }
       if (j.error === 'code') { BK.err = 'Code incorrect : il doit être identique à la propriété BANQUE_CODE du script.'; BK.ok = false; BK.bad = 'code'; return false; }
@@ -43,8 +44,9 @@ window.BanqueModule = function (H) {
       BK.err = ''; BK.ok = true; BK.etat = j.etat || ''; BK.last = Date.now();
       if (j.tx && j.tx.rows.length) { BK.tx = BK.tx.concat(j.tx.rows.map(rowTx)); BK.txN = BK.txN + j.tx.rows.length; changed = true; }
       if (j.so && j.so.rows.length) { BK.so = BK.so.concat(j.so.rows.map(rowSo)); BK.soN = BK.soN + j.so.rows.length; changed = true; }
+      if (j.mo && j.mo.rows.length) { j.mo.rows.forEach(r => { BK.mo[r[0]] = r[1]; }); BK.moN += j.mo.rows.length; changed = true; }
       if (j.pib && j.pib.length) { BK.pib = sortT(j.pib.map(rowPib)); BK.pibOk = true; changed = true; }
-      if (changed) { sortT(BK.tx); sortT(BK.so); persist(); }
+      if (changed) { sortT(BK.tx); sortT(BK.so); applyMo(); persist(); }
     } catch (err) { BK.err = 'Le script Google ne répond pas : ' + (err && err.message || err); BK.ok = false; }
     finally { BK.busy = false; }
     return changed;
@@ -127,7 +129,8 @@ window.BanqueModule = function (H) {
       const f30 = BK.tx.filter(x => x.t >= now - 30 * DAY), in30 = f30.filter(x => x.type === 'depot').reduce((s, x) => s + x.v, 0), out30 = f30.filter(x => x.type === 'retrait').reduce((s, x) => s + x.v, 0);
       const dl = (x, p) => x == null ? '—' : sgn(x) + ' g';
       const dsub = (x, ms) => { if (x == null) return 'pas assez d\'historique'; const b = v - x; return b > 0 ? (x >= 0 ? '+' : '−') + nf1.format(Math.abs(x) / b * 100) + ' %' : '&nbsp;'; };
-      return `<div class="grid g4 mt">${kpi('gold', 'Or dans la banque', gold(v), c ? 'dernier mouvement ' + ago(c.t) + (BK.last ? ' · vérifié à ' + new Date(BK.last).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }) : '') : '')}${kpi(d1 >= 0 ? 'green' : 'orange', 'Sur 24 heures', dl(d1), dsub(d1))}${kpi(d7 >= 0 ? 'green' : 'orange', 'Sur 7 jours', dl(d7), dsub(d7))}${kpi(d30 >= 0 ? 'green' : 'orange', 'Sur 30 jours', dl(d30), dsub(d30))}</div>
+      const sm = BK.tx.filter(x => !x.motif && x.src !== 'discord' && x.t >= now - 14 * DAY).length;
+      return (sm ? `<div class="callout mt">📝 <b>${sm} opération(s) récente(s) sans motif.</b> <button class="btn sm" data-act="bk-nomo">Les renseigner</button></div>` : '') + `<div class="grid g4 mt">${kpi('gold', 'Or dans la banque', gold(v), c ? 'dernier mouvement ' + ago(c.t) + (BK.last ? ' · vérifié à ' + new Date(BK.last).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' }) : '') : '')}${kpi(d1 >= 0 ? 'green' : 'orange', 'Sur 24 heures', dl(d1), dsub(d1))}${kpi(d7 >= 0 ? 'green' : 'orange', 'Sur 7 jours', dl(d7), dsub(d7))}${kpi(d30 >= 0 ? 'green' : 'orange', 'Sur 30 jours', dl(d30), dsub(d30))}</div>
       <div class="grid g4 mt">${kpi('violet', 'Record', hi ? gold(hi.v) : '—', hi ? 'le ' + H.dShort(hi.t) : '')}${kpi('', 'Plus bas (depuis le début)', lo ? gold(lo.v) : '—', lo ? 'le ' + H.dShort(lo.t) : '')}${kpi('green', 'Croissance moyenne', sgn(perDay) + ' g/jour', 'depuis le ' + H.dShort(first.t))}${kpi('orange', 'Flux sur 30 jours', sgn(in30 - out30) + ' g', fmt(in30) + ' entrés · ' + fmt(out30) + ' sortis')}</div>
       <div class="card mt"><div class="row"><h2 class="sp">📈 Or de la banque dans le temps</h2>${rangePills()}</div><p class="hint">Chaque point est un solde réel. Avant août 2026, l'historique est reconstitué à partir des messages Discord et de l'ancien graphique : il est approximatif.</p><div class="chart" style="height:380px"><canvas id="bk-c1"></canvas></div></div>
       <div class="grid g2 mt"><div class="card"><h2>📅 Variation par semaine</h2><p class="hint">Solde en fin de semaine moins solde en début de semaine</p><div class="chart"><canvas id="bk-c2"></canvas></div></div>
@@ -143,7 +146,7 @@ window.BanqueModule = function (H) {
       <div class="card mt"><div class="row"><h2 class="sp">📊 Entrées et sorties</h2>${pills([['day', 'Jour'], ['week', 'Semaine'], ['month', 'Mois']], 'bk-bucket', BU.bucket, 'b')}</div><p class="hint">En or (g). Les impôts ne sont notés dans le Discord que depuis août : avant, les entrées sont sous-estimées.</p><div class="chart" style="height:340px"><canvas id="bk-f1"></canvas></div></div>
       <div class="card mt"><h2>💹 Flux net cumulé</h2><p class="hint">Entrées − sorties, additionnées au fil du temps</p><div class="chart"><canvas id="bk-f2"></canvas></div></div>`;
     },
-    ops: () => `<div class="card mt"><div class="row" style="gap:8px;flex-wrap:wrap"><input class="field" id="bk-oq" placeholder="Chercher un joueur, un motif…" value="${e(BU.oq)}" style="max-width:260px"><select class="field" id="bk-ot" style="width:auto"><option value="all" ${BU.ot === 'all' ? 'selected' : ''}>Dépôts et retraits</option><option value="depot" ${BU.ot === 'depot' ? 'selected' : ''}>Dépôts</option><option value="retrait" ${BU.ot === 'retrait' ? 'selected' : ''}>Retraits</option></select><input class="field" id="bk-omin" type="number" min="0" placeholder="Montant min (g)" value="${e(BU.omin)}" style="max-width:150px"><span class="sp"></span><button class="btn" data-act="bk-csv">Exporter en CSV</button></div><div id="bk-ops" class="mt"></div></div>`,
+    ops: () => `<div class="card mt"><div class="row" style="gap:8px;flex-wrap:wrap"><input class="field" id="bk-oq" placeholder="Chercher un joueur, un motif…" value="${e(BU.oq)}" style="max-width:260px"><select class="field" id="bk-ot" style="width:auto"><option value="all" ${BU.ot === 'all' ? 'selected' : ''}>Dépôts et retraits</option><option value="depot" ${BU.ot === 'depot' ? 'selected' : ''}>Dépôts</option><option value="retrait" ${BU.ot === 'retrait' ? 'selected' : ''}>Retraits</option></select><input class="field" id="bk-omin" type="number" min="0" placeholder="Montant min (g)" value="${e(BU.omin)}" style="max-width:150px"><label class="row" style="gap:6px"><input type="checkbox" id="bk-onomo" ${BU.nomo ? 'checked' : ''}> Sans motif (${fmt(BK.tx.filter(x => !x.motif).length)})</label><span class="sp"></span><button class="btn" data-act="bk-csv">Exporter en CSV</button></div><div id="bk-ops" class="mt"></div></div>`,
     joueurs: () => {
       const L = inRange(), M = new Map();
       L.forEach(x => { const k = who(x).toLowerCase(); const r = M.get(k) || { n: who(x), in: 0, out: 0, ni: 0, no: 0, last: 0 }; if (x.type === 'depot') { r.in += x.v; r.ni++; } else { r.out += x.v; r.no++; } r.last = Math.max(r.last, x.t); M.set(k, r); });
@@ -194,19 +197,19 @@ window.BanqueModule = function (H) {
   /* ---------- Table des opérations ---------- */
   function opsList() {
     const q = BU.oq.trim().toLowerCase(), mn = Number(BU.omin) || 0;
-    return BK.tx.filter(x => (BU.ot === 'all' || x.type === BU.ot) && x.v >= mn && (!q || (who(x) + ' ' + x.motif + ' ' + x.auth).toLowerCase().includes(q))).slice().reverse();
+    return BK.tx.filter(x => (BU.ot === 'all' || x.type === BU.ot) && x.v >= mn && (!BU.nomo || !x.motif) && (!q || (who(x) + ' ' + x.motif + ' ' + x.auth).toLowerCase().includes(q))).slice().reverse();
   }
   function opsRows() {
     const box = $('#bk-ops'); if (!box) return; const L = opsList(), per = 50, pages = Math.max(1, Math.ceil(L.length / per)); BU.op = Math.min(BU.op, pages - 1);
     const sl = L.slice(BU.op * per, BU.op * per + per);
-    box.innerHTML = `<div class="muted">${fmt(L.length)} opération(s)</div><div class="scroll mt" style="overflow:auto"><table class="tbl"><thead><tr><th>Date</th><th>Joueur</th><th class="num">Montant</th><th>Motif</th><th class="num hm">Solde après</th><th class="hm">Source</th></tr></thead><tbody>${sl.map(x => `<tr><td>${H.dFmt(x.t)}</td><td>${e(who(x))}${x.who && x.auth && x.auth !== x.who ? ' <span class="muted">(noté par ' + e(x.auth) + ')</span>' : ''}</td><td class="num" style="color:${x.type === 'depot' ? G : R};white-space:nowrap">${x.type === 'depot' ? '+' : '−'}${fmt(x.v)} g</td><td>${e(x.motif)}</td><td class="num hm">${x.bal != null ? fmt(x.bal) : '—'}</td><td class="hm muted">${e(x.src)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucune opération.</td></tr>'}</tbody></table></div>
+    box.innerHTML = `<div class="muted">${fmt(L.length)} opération(s)</div><div class="scroll mt" style="overflow:auto"><table class="tbl"><thead><tr><th>Date</th><th>Joueur</th><th class="num">Montant</th><th>Motif</th><th class="num hm">Solde après</th><th class="hm">Source</th></tr></thead><tbody>${sl.map(x => `<tr><td>${H.dFmt(x.t)}</td><td>${e(who(x))}${x.who && x.auth && x.auth !== x.who ? ' <span class="muted">(noté par ' + e(x.auth) + ')</span>' : ''}</td><td class="num" style="color:${x.type === 'depot' ? G : R};white-space:nowrap">${x.type === 'depot' ? '+' : '−'}${fmt(x.v)} g</td><td>${x.motif ? e(x.motif) + ' <a href="#" class="plink" data-act="bk-mot" data-id="' + e(x.id) + '" title="Modifier le motif">✏️</a>' : '<button class="btn sm" data-act="bk-mot" data-id="' + e(x.id) + '">+ Motif</button>'}</td><td class="num hm">${x.bal != null ? fmt(x.bal) : '—'}</td><td class="hm muted">${e(x.src)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucune opération.</td></tr>'}</tbody></table></div>
     <div class="row mt" style="justify-content:center;gap:8px"><button class="btn sm" data-act="bk-op" data-d="-1" ${BU.op <= 0 ? 'disabled' : ''}>← Précédent</button><span class="muted">Page ${BU.op + 1} / ${pages}</span><button class="btn sm" data-act="bk-op" data-d="1" ${BU.op >= pages - 1 ? 'disabled' : ''}>Suivant →</button></div>`;
   }
 
   /* ---------- Graphiques après affichage ---------- */
   P.banque.after = () => {
     const sec = BU.sec;
-    if (sec === 'ops') { opsRows(); const q = $('#bk-oq'); if (q) q.oninput = () => { BU.oq = q.value; BU.op = 0; opsRows(); }; const t = $('#bk-ot'); if (t) t.onchange = () => { BU.ot = t.value; BU.op = 0; opsRows(); }; const m = $('#bk-omin'); if (m) m.oninput = () => { BU.omin = m.value; BU.op = 0; opsRows(); }; }
+    if (sec === 'ops') { opsRows(); const q = $('#bk-oq'); if (q) q.oninput = () => { BU.oq = q.value; BU.op = 0; opsRows(); }; const t = $('#bk-ot'); if (t) t.onchange = () => { BU.ot = t.value; BU.op = 0; opsRows(); }; const nm = $('#bk-onomo'); if (nm) nm.onchange = () => { BU.nomo = nm.checked; BU.op = 0; opsRows(); }; const m = $('#bk-omin'); if (m) m.oninput = () => { BU.omin = m.value; BU.op = 0; opsRows(); }; }
     if (sec === 'joueurs') { const q = $('#bk-jq'); if (q) q.onchange = () => { BU.jq = q.value; H.render(); }; }
     if (!BK.so.length && !BK.tx.length) return;
     if (sec === 'vue') {
@@ -266,6 +269,16 @@ window.BanqueModule = function (H) {
     'bk-force': () => { pullB(true).then(() => { H.toast('Tout rechargé'); go(); }); },
     'bk-who': (el, ev) => { if (ev && ev.preventDefault) ev.preventDefault(); const n = el.dataset.n.toLowerCase(), L = BK.tx.filter(x => who(x).toLowerCase() === n).slice().reverse(), i = L.filter(x => x.type === 'depot').reduce((s, x) => s + x.v, 0), o = L.filter(x => x.type === 'retrait').reduce((s, x) => s + x.v, 0);
       H.modal(`<h2>${e(el.dataset.n)}</h2><div class="grid g3 mt">${kpi('green', 'Déposé', gold(i), L.filter(x => x.type === 'depot').length + ' dépôts')}${kpi('orange', 'Retiré', gold(o), L.filter(x => x.type === 'retrait').length + ' retraits')}${kpi(i >= o ? 'green' : 'violet', 'Net pour la banque', sgn(i - o) + ' g', '')}</div><div class="scroll mt" style="max-height:340px;overflow:auto"><table class="tbl"><tbody>${L.slice(0, 80).map(x => `<tr><td>${H.dFmt(x.t)}</td><td class="num" style="color:${x.type === 'depot' ? G : R}">${x.type === 'depot' ? '+' : '−'}${fmt(x.v)} g</td><td>${e(x.motif)}</td></tr>`).join('')}</tbody></table></div><div class="dlg-foot"><button type="button" class="btn" data-act="close">Fermer</button></div>`, true); },
+    'bk-nomo': () => { BU.sec = 'ops'; BU.nomo = true; BU.op = 0; go(); },
+    'bk-mot': (el, ev) => { if (ev && ev.preventDefault) ev.preventDefault(); const x = BK.tx.find(t => t.id === el.dataset.id); if (!x) return;
+      const freq = {}; BK.tx.forEach(t => { if (t.motif) freq[t.motif] = (freq[t.motif] || 0) + 1; }); const sug = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 30).map(a => a[0]);
+      H.modal(`<h2>Motif de l'opération</h2><p class="muted">${x.type === 'depot' ? 'Dépôt' : 'Retrait'} de <b>${fmt(x.v)} g</b> par ${e(who(x))} · ${H.dFmt(x.t)}</p><label class="f">Pourquoi ?</label><input class="field" id="bk-mot" list="bk-mot-l" maxlength="200" placeholder="ex : commande de bois, claim Paris, remboursement…" value="${e(x.motif)}"><datalist id="bk-mot-l">${sug.map(s => `<option value="${e(s)}">`).join('')}</datalist><div class="dlg-foot"><button type="button" class="btn" data-act="close">Annuler</button><button type="button" class="btn primary" data-act="bk-mot-save" data-id="${e(x.id)}">Enregistrer</button></div>`);
+      setTimeout(() => { const i = $('#bk-mot'); if (i) i.focus(); }, 50); },
+    'bk-mot-save': async el => { const id = el.dataset.id, m = (($('#bk-mot') || {}).value || '').trim(); let who0 = ''; try { who0 = (JSON.parse(localStorage.getItem('shopsite_sync') || '{}').who) || ''; } catch (_) { }
+      try { const r = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ bank: true, bcode: BK.code, action: 'motif', id, motif: m, qui: who0 }) }); const j = await r.json();
+        if (!j.ok) { H.toast(j.error === 'code' ? 'Code de la banque refusé' : 'Le script n\'a pas enregistré le motif (' + (j.error || '?') + ')'); return; } }
+      catch (err) { H.toast('Le script Google ne répond pas, motif non enregistré'); return; }
+      BK.mo[id] = m; applyMo(); persist(); H.closeModal(); H.toast('Motif enregistré'); go(); },
     'bk-csv': () => { const q = c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; H.download('banque-operations.csv', 'date,type,montant,joueur,auteur,motif,solde_apres,source\n' + opsList().reverse().map(x => [x.d, x.type, x.v, x.who, x.auth, x.motif, x.bal == null ? '' : x.bal, x.src].map(q).join(',')).join('\n'), 'text/csv'); }
   });
 

@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2027-01-01-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2027-01-01-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -940,7 +940,7 @@
   document.addEventListener('drop', ev => { const d = ev.target.closest && ev.target.closest('#drop'); if (!d) return; ev.preventDefault(); d.classList.remove('drag'); const f = ev.dataTransfer.files[0]; if (f) f.text().then(t => ingest(t, 'fichier ' + f.name)); });
 
   /* Page « Banque » (fichier banque.js) */
-  if (window.BanqueModule) BanqueModule({ P, ACT, TITLES, $, $$, e, fmt, gold, kpi, IDB, SYNC_URL, C, css, addChart: c => CH.push(c), dShort, dFmt, render, softRender, toast, modal, download, cur: () => cur, onBoot: fn => fn() });
+  if (window.BanqueModule) BanqueModule({ closeModal, P, ACT, TITLES, $, $$, e, fmt, gold, kpi, IDB, SYNC_URL, C, css, addChart: c => CH.push(c), dShort, dFmt, render, softRender, toast, modal, download, cur: () => cur, onBoot: fn => fn() });
 
   /* Thème */
   const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem('shopsite_theme', t); } catch (_) { } };
