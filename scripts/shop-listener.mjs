@@ -20,7 +20,7 @@ function normalise(type, d) {
   const base = t + '-' + (sold ? 'V' : 'A') + '-' + [loc.x, loc.y, loc.z].join(',') + '-' + String(player || '').toLowerCase();
   const n = (seen.get(base) || 0) + 1; seen.set(base, n);   // deux ventes identiques la même seconde restent distinctes (et identiques d'un écouteur à l'autre)
   if (seen.size > 5000) seen.clear();
-  return { k: base + '#' + n, sold, t, player: player || '', item: s.item || '', item_name: s.item_name || '', price: Number(s.price), amount: Number(s.amount), stock: s.stock, town: s.town && s.town.name || '', x: loc.x, y: loc.y, z: loc.z, world: loc.world || '' };
+  return { k: base + '#' + n, sold, t, player: player || '', item: s.item || '', item_name: s.item_name || '', price: Number(s.price), amount: Number(s.amount), stock: s.stock, town: s.town && s.town.name || '', raw: d, x: loc.x, y: loc.y, z: loc.z, world: loc.world || '' };
 }
 
 async function post(events, beat) {
