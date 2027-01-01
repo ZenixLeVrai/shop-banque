@@ -1,0 +1,23 @@
+name: Écoute des shops
+# Une session d'écoute dure 50 minutes et une nouvelle démarre toutes les 20 minutes : elles se chevauchent
+# pour ne jamais laisser de trou. Les doublons sont supprimés côté Google (identifiant identique).
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+jobs:
+  listen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Écouter les shops
+        env:
+          EMC_KEY: ${{ secrets.EMC_KEY }}
+          SHOP_HOOK_URL: ${{ secrets.SHOP_HOOK_URL }}
+          SHOP_TOKEN: ${{ secrets.SHOP_TOKEN }}
+          RUN_MINUTES: '50'
+        run: node scripts/shop-listener.mjs
