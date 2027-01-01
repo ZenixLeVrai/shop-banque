@@ -19,13 +19,14 @@ window.BanqueModule = function (H) {
   const T = s => C.parseDate(s);
   function rowTx(r) { return { id: r[0], t: T(r[1]), d: r[1], type: r[2], v: Math.abs(C.num(r[3])), who: (r[4] || '').trim(), auth: (r[5] || '').trim(), motif: (r[6] || '').trim(), bal: r[7] === '' ? null : C.num(r[7]), src: r[8] }; }
   function rowSo(r) { return { t: T(r[0]), v: C.num(r[1]), s: r[2] }; }
+  const cleanPib = A => A.filter((p, i) => p.pib > 0 && p.unites > 0 && p.hab > 0 && !(i > 0 && i < A.length - 1 && p.pib < 0.5 * Math.min(A[i - 1].pib, A[i + 1].pib)));
   function rowPib(r) { return { t: T(r[0]), nbank: C.num(r[1]), tbanks: C.num(r[2]), villes: C.num(r[3]), res: C.num(r[4]), hab: C.num(r[5]), terres: C.num(r[6]), unites: C.num(r[7]), pib: C.num(r[8]) }; }
   const sortT = a => a.sort((x, y) => x.t - y.t);
 
   async function loadLocal() {
     if (BK.loaded) return; BK.loaded = true;
     const s = await IDB.get('banque');
-    if (s && s.tx) { BK.tx = s.tx; BK.so = s.so || []; BK.pib = s.pib || []; BK.txN = s.txN || 0; BK.soN = s.soN || 0; BK.mo = s.mo || {}; BK.moN = s.moN || 0; BK.pibOk = !!(s.pib && s.pib.length); }
+    if (s && s.tx) { BK.tx = s.tx; BK.so = s.so || []; BK.pib = cleanPib(s.pib || []); BK.txN = s.txN || 0; BK.soN = s.soN || 0; BK.mo = s.mo || {}; BK.moN = s.moN || 0; BK.pibOk = !!(s.pib && s.pib.length); }
   }
   const persist = () => IDB.set('banque', { tx: BK.tx, so: BK.so, pib: BK.pib, txN: BK.txN, soN: BK.soN, mo: BK.mo, moN: BK.moN });
   const applyMo = () => { BK.tx.forEach(x => { if (Object.prototype.hasOwnProperty.call(BK.mo, x.id)) x.motif = BK.mo[x.id]; }); };
@@ -45,7 +46,7 @@ window.BanqueModule = function (H) {
       if (j.tx && j.tx.rows.length) { BK.tx = BK.tx.concat(j.tx.rows.map(rowTx)); BK.txN = BK.txN + j.tx.rows.length; changed = true; }
       if (j.so && j.so.rows.length) { BK.so = BK.so.concat(j.so.rows.map(rowSo)); BK.soN = BK.soN + j.so.rows.length; changed = true; }
       if (j.mo && j.mo.rows.length) { j.mo.rows.forEach(r => { BK.mo[r[0]] = r[1]; }); BK.moN += j.mo.rows.length; changed = true; }
-      if (j.pib && j.pib.length) { const np = sortT(j.pib.map(rowPib)); if (np.length !== BK.pib.length) changed = true; BK.pib = np; BK.pibOk = true; BK.pibT = Date.now(); }
+      if (j.pib && j.pib.length) { const np = cleanPib(sortT(j.pib.map(rowPib))); if (np.length !== BK.pib.length) changed = true; BK.pib = np; BK.pibOk = true; BK.pibT = Date.now(); }
       if (changed) { sortT(BK.tx); sortT(BK.so); applyMo(); persist(); }
     } catch (err) { BK.err = 'Le script Google ne répond pas : ' + (err && err.message || err); BK.ok = false; }
     finally { BK.busy = false; }
@@ -182,9 +183,25 @@ window.BanqueModule = function (H) {
     richesse: () => {
       const A = BK.pib; if (!A.length) return '<div class="callout mt">Pas encore de relevé de richesse nationale.</div>';
       const l = A[A.length - 1], f = A[0], gr = f.pib ? (l.pib - f.pib) / f.pib * 100 : 0;
-      return `<div class="grid g4 mt">${kpi('gold', 'Richesse totale', gold(l.pib), 'au ' + H.dShort(l.t))}${kpi('green', 'Part de la N-Bank', nf1.format(l.nbank / l.pib * 100) + ' %', gold(l.nbank))}${kpi('', 'Par habitant', gold(l.pib / (l.hab || 1)), fmt(l.hab) + ' habitants visibles')}${kpi(gr >= 0 ? 'green' : 'orange', 'Depuis le ' + H.dShort(f.t), (gr >= 0 ? '+' : '−') + Math.round(Math.abs(gr)) + ' %', 'de ' + gold(f.pib) + ' à ' + gold(l.pib))}</div>
-      <div class="card mt"><h2>🌍 La richesse de la nation, par poche</h2><p class="hint">N-Bank, banques de villes, or des résidents et valeur des terres (relevés du bot Banque de France)</p><div class="chart" style="height:380px"><canvas id="bk-w1"></canvas></div></div>
-      <div class="grid g2 mt"><div class="card"><h2>🏙️ Banques de villes</h2><div class="chart"><canvas id="bk-w2"></canvas></div></div><div class="card"><h2>👤 Or des résidents</h2><div class="chart"><canvas id="bk-w3"></canvas></div></div></div>`;
+      const cr = p => 5120 + 64 * (p.villes || 0), cv = p => 64 * (p.villes || 0);
+      const ref = A.filter(p => p.t <= l.t - 7 * 864e5).pop() || (A.length > 1 ? A[A.length - 2] : null);
+      const dl = (a, b) => { if (!ref) return '<td class="num">—</td>'; const d = a - b; return `<td class="num" style="color:${d >= 0 ? G : R}">${sgn(d)} g</td>`; };
+      const lignes = [
+        ['🏦', 'N-Bank', l.nbank, ref && ref.nbank, ''],
+        ['🏙️', 'T-Banks', l.tbanks, ref && ref.tbanks, fmt(l.villes) + ' villes'],
+        ['👤', 'Résidents', l.res, ref && ref.res, fmt(l.hab) + ' résidents'],
+        ['🗺️', 'Chunks', l.terres, ref && ref.terres, fmt(l.unites) + ' chunks'],
+        ['🏗️', 'Coûts de création', cr(l), ref && cr(ref), 'Nation ' + fmt(5120) + ' g · Villes ' + fmt(cv(l)) + ' g']
+      ];
+      return `<div class="grid g4 mt">${kpi('gold', 'Richesse totale', gold(l.pib), 'au ' + H.dShort(l.t))}${kpi('green', 'Part de la N-Bank', nf1.format(l.nbank / l.pib * 100) + ' %', gold(l.nbank))}${kpi('', 'Par habitant', gold(l.pib / (l.hab || 1)), fmt(l.hab) + ' habitants')}${kpi(gr >= 0 ? 'green' : 'orange', 'Depuis le ' + H.dShort(f.t), (gr >= 0 ? '+' : '−') + Math.round(Math.abs(gr)) + ' %', 'de ' + gold(f.pib) + ' à ' + gold(l.pib))}</div>
+      <div class="card mt"><h2>📊 PIB de la France</h2><p class="hint">Les mêmes postes que la commande /pib du bot${ref ? ', avec l\'évolution depuis le ' + H.dShort(ref.t) : ''}.</p>
+      <table class="tbl mt"><thead><tr><th>Poste</th><th>Détail</th><th class="num">Montant</th><th class="num">Part</th><th class="num">Évolution</th></tr></thead><tbody>${lignes.map(r => `<tr><td>${r[0]} <b>${r[1]}</b></td><td class="hint">${r[4]}</td><td class="num">${fmt(r[2])} g</td><td class="num">${nf1.format(r[2] / l.pib * 100)} %</td>${dl(r[2], r[3] || 0)}</tr>`).join('')}<tr><td>💰 <b>Total</b></td><td></td><td class="num"><b>${fmt(l.pib)} g</b></td><td class="num">100 %</td>${dl(l.pib, ref ? ref.pib : 0)}</tr></tbody></table>
+      <p class="hint mt">Calcul du bot : 1er chunk d'une ville = 64 g, chunks suivants = 16 g, nation = 5 120 g, ville = 64 g.</p></div>
+      <div class="grid g4 mt">${kpi('', 'Par ville', gold(l.pib / (l.villes || 1)), fmt(l.villes) + ' villes')}${kpi('', 'Banque moyenne d\'une ville', gold(l.tbanks / (l.villes || 1)), 'T-Banks ÷ villes')}${kpi('', 'Or moyen d\'un résident', gold(l.res / (l.hab || 1)), 'or en poche')}${kpi('', 'Chunks par ville', nf1.format(l.unites / (l.villes || 1)), fmt(l.unites) + ' chunks · ' + nf1.format(l.unites / (l.hab || 1)) + ' par résident')}</div>
+      <div class="card mt"><h2>🌍 La richesse de la nation, par poche</h2><p class="hint">N-Bank, banques de villes, or des résidents, valeur des chunks et coûts de création.</p><div class="chart" style="height:380px"><canvas id="bk-w1"></canvas></div></div>
+      <div class="grid g2 mt"><div class="card"><h2>🏙️ Banques de villes</h2><div class="chart"><canvas id="bk-w2"></canvas></div></div><div class="card"><h2>👤 Or des résidents</h2><div class="chart"><canvas id="bk-w3"></canvas></div></div>
+      <div class="card"><h2>🗺️ Chunks</h2><div class="chart"><canvas id="bk-w4"></canvas></div></div><div class="card"><h2>👥 Résidents</h2><div class="chart"><canvas id="bk-w5"></canvas></div></div>
+      <div class="card"><h2>🏙️ Villes</h2><div class="chart"><canvas id="bk-w6"></canvas></div></div><div class="card"><h2>🪙 Richesse par habitant</h2><div class="chart"><canvas id="bk-w7"></canvas></div></div></div>`;
     },
     suivi: () => {
       const c = cur();
@@ -249,8 +266,10 @@ window.BanqueModule = function (H) {
     }
     if (sec === 'richesse' && BK.pib.length) {
       const A = BK.pib, mkp = k => A.map(p => ({ x: p.t, y: p[k] }));
-      timeChart('bk-w1', [{ label: 'Terres', data: mkp('terres'), borderColor: '#8d7b5a', backgroundColor: 'rgba(141,123,90,.55)', fill: 'origin' }, { label: 'Résidents', data: mkp('res'), borderColor: V, backgroundColor: 'rgba(130,100,196,.55)', fill: '-1' }, { label: 'Banques de villes', data: mkp('tbanks'), borderColor: B, backgroundColor: 'rgba(47,127,158,.55)', fill: '-1' }, { label: 'N-Bank', data: mkp('nbank'), borderColor: Y, backgroundColor: 'rgba(217,168,28,.7)', fill: '-1' }], { stack: true });
+      timeChart('bk-w1', [{ label: 'Coûts de création', data: A.map(p => ({ x: p.t, y: 5120 + 64 * (p.villes || 0) })), borderColor: '#9a9a9a', backgroundColor: 'rgba(154,154,154,.55)', fill: 'origin' }, { label: 'Chunks', data: mkp('terres'), borderColor: '#8d7b5a', backgroundColor: 'rgba(141,123,90,.55)', fill: '-1' }, { label: 'Résidents', data: mkp('res'), borderColor: V, backgroundColor: 'rgba(130,100,196,.55)', fill: '-1' }, { label: 'Banques de villes', data: mkp('tbanks'), borderColor: B, backgroundColor: 'rgba(47,127,158,.55)', fill: '-1' }, { label: 'N-Bank', data: mkp('nbank'), borderColor: Y, backgroundColor: 'rgba(217,168,28,.7)', fill: '-1' }], { stack: true });
       timeChart('bk-w2', [{ label: 'Banques de villes', data: mkp('tbanks'), borderColor: B }]); timeChart('bk-w3', [{ label: 'Or des résidents', data: mkp('res'), borderColor: V }]);
+      timeChart('bk-w4', [{ label: 'Chunks', data: mkp('unites'), borderColor: '#8d7b5a' }]); timeChart('bk-w5', [{ label: 'Résidents', data: mkp('hab'), borderColor: G }]); timeChart('bk-w6', [{ label: 'Villes', data: mkp('villes'), borderColor: B }]);
+      timeChart('bk-w7', [{ label: 'Par habitant', data: A.map(p => ({ x: p.t, y: p.hab ? Math.round(p.pib / p.hab) : null })), borderColor: Y }]);
     }
   };
 
