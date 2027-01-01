@@ -36,7 +36,9 @@ window.BanqueModule = function (H) {
       if (force) { BK.txN = 0; BK.soN = 0; BK.tx = []; BK.so = []; BK.pibOk = false; }
       const u = SYNC_URL + '?bank=1&bcode=' + encodeURIComponent(BK.code) + '&tx=' + BK.txN + '&so=' + BK.soN + (BK.pibOk ? '' : '&pib=1') + '&_=' + Date.now();
       const r = await fetch(u); const j = await r.json();
-      if (j.error === 'code') { BK.err = 'Code incorrect.'; BK.ok = false; return false; }
+      if (j.error === 'code' && !j.bank) { BK.err = 'Le script Google déployé ne connaît pas encore la page Banque. Dans Apps Script : remplace Code.gs par le nouveau fichier, puis Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer.'; BK.ok = false; BK.bad = 'script'; return false; }
+      if (j.error === 'code') { BK.err = 'Code incorrect : il doit être identique à la propriété BANQUE_CODE du script.'; BK.ok = false; BK.bad = 'code'; return false; }
+      BK.bad = '';
       if (j.error) { BK.err = j.msg || 'Erreur du script'; BK.ok = false; return false; }
       BK.err = ''; BK.ok = true; BK.etat = j.etat || ''; BK.last = Date.now();
       if (j.tx && j.tx.rows.length) { BK.tx = BK.tx.concat(j.tx.rows.map(rowTx)); BK.txN = BK.txN + j.tx.rows.length; changed = true; }
@@ -107,7 +109,10 @@ window.BanqueModule = function (H) {
 
   P.banque = () => {
     if (!BK.code) return setup('');
-    if (!BK.tx.length && !BK.so.length) return (BK.err ? `<div class="callout warn">⚠️ ${e(BK.err)} ${BK.err === 'Code incorrect.' ? '<button class="btn sm" data-act="bk-reset">Changer le code</button>' : ''}</div>` : '') + `<div class="hero"><h2>⏳ Chargement de la banque…</h2><p>Les données arrivent depuis ton script Google. Si ça dure, ouvre l'onglet « Suivi ».</p><div class="row" style="justify-content:center"><button class="btn" data-act="bk-sec" data-s="suivi">Ouvrir le suivi</button></div></div>`;
+    if (!BK.tx.length && !BK.so.length) {
+      if (BK.bad === 'code' || BK.bad === 'script') return setup(BK.err) + (BK.bad === 'code' ? '' : '');
+      return (BK.err ? `<div class="callout warn">⚠️ ${e(BK.err)}</div>` : '') + `<div class="hero"><h2>⏳ Chargement de la banque…</h2><p>${BK.last ? 'Le script répond, mais les onglets « Banque » et « Banque_Soldes » sont vides : importe les 3 fichiers CSV dans ton Google Sheet.' : 'Les données arrivent depuis ton script Google.'}</p><div class="row" style="justify-content:center;gap:8px"><button class="btn primary" data-act="bk-now">Réessayer</button><button class="btn" data-act="bk-reset">Changer le code</button></div>${BK.etat ? `<p class="hint">Synchro API : ${e(BK.etat)}</p>` : ''}</div>`;
+    }
     const sec = SECS.some(s => s[0] === BU.sec) ? BU.sec : 'vue';
     return `<div class="tabs mt">${SECS.map(s => `<button class="tab ${s[0] === sec ? 'on' : ''}" data-act="bk-sec" data-s="${s[0]}">${s[1]}</button>`).join('')}</div>${BK.err ? `<div class="callout warn mt">⚠️ ${e(BK.err)}</div>` : ''}${V_[sec]()}`;
   };
@@ -266,7 +271,7 @@ window.BanqueModule = function (H) {
 
   /* ---------- Rafraîchissement automatique ---------- */
   H.onBoot(async () => {
-    await loadLocal(); if (BK.code) pullB().then(c => { if (c || BK.err) { if (H.cur() === 'banque') H.softRender(); } });
+    await loadLocal(); if (BK.code) pullB().then(() => { if (H.cur() === 'banque') H.softRender(); });
     setInterval(() => { if (H.cur() === 'banque' && !document.hidden && BK.code) pullB().then(c => { if (c) H.softRender(); else if (!BK.ok && H.cur() === 'banque') H.softRender(); }); }, 10 * 1000);
   });
   TITLES.banque = ['Banque de France', 'L\'or de la banque de la nation, en temps réel'];
