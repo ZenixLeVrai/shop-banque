@@ -9,7 +9,7 @@ if (!KEY || !HOOK || !TOKEN) { console.log('Secrets GitHub manquants (EMC_KEY, S
 
 const END = Date.now() + RUN_MS;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let queue = [], seen = new Map(), lastData = Date.now(), total = 0, flushing = false, lastBeat = 0;
+let queue = [], seen = new Map(), lastData = Date.now(), total = 0, flushing = false, lastBeat = 0, beatOk = false;
 
 function normalise(type, d) {
   const s = d && d.shop; if (!s) return null;
@@ -26,14 +26,14 @@ function normalise(type, d) {
 async function post(events, beat) {
   const res = await fetch(HOOK, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ shops: true, token: TOKEN, run: RUN, events, beat: !!beat }), redirect: 'follow' });
   const txt = await res.text(); let j = {}; try { j = JSON.parse(txt); } catch (_) { }
-  if (!res.ok || j.error || j.ok === false) throw new Error('Script Google : HTTP ' + res.status + ' ' + (j.error || txt.slice(0, 120)));
+  if (!res.ok || j.ok !== true) throw new Error('Script Google : HTTP ' + res.status + ' ' + (j.error ? 'réponse « ' + j.error + ' »' + (j.error === 'token' ? ' (le SHOP_TOKEN GitHub et celui du script sont différents)' : '') : 'réponse inattendue (le script n\'est pas redéployé ou Shops.gs manque) : ' + txt.replace(/\s+/g, ' ').slice(0, 160)));
   return j;
 }
 async function flush(beat) {
   if (flushing) return; flushing = true;
   try {
     const lot = queue.slice(0, 200);
-    if (lot.length || beat) { const j = await post(lot, beat); queue = queue.slice(lot.length); if (lot.length) console.log(new Date().toISOString(), 'envoyé', lot.length, 'événement(s), ajoutés :', j.added); }
+    if (lot.length || beat) { const j = await post(lot, beat); if (beat && !beatOk) { beatOk = true; console.log(new Date().toISOString(), 'script Google joignable, écoute active'); } queue = queue.slice(lot.length); if (lot.length) console.log(new Date().toISOString(), 'envoyé', lot.length, 'événement(s), ajoutés :', j.added); }
   } catch (err) { console.error(new Date().toISOString(), String(err.message || err), '(on réessaie)'); }
   finally { flushing = false; }
 }
