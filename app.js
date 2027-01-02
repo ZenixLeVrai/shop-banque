@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2027-01-02-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2027-01-02-c';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -133,8 +133,8 @@
   const LIVE_MAX_AGE = 24 * 3600;   // au-delà d'un jour sans nouvelle d'un shop, on ne s'y fie plus
   function buildLive() {
     LIVE = {}; if ((S.settings || {}).live === false) return;
-    const ow = new Set(((S.settings || {}).liveOwners || ['Pelle_Nomme']).map(x => x.toLowerCase())), now = Date.now() / 1000;
-    ETAT.forEach(r => { if (r.type !== 'selling' || !ow.has(String(r.proprio).toLowerCase()) || r.stock_lots === '' || r.stock_lots == null || !(Number(r.lot) > 0)) return;
+    const lo = (S.settings || {}).liveOwners, ow = lo && lo.length ? new Set(lo.map(x => x.toLowerCase())) : null, now = Date.now() / 1000;
+    ETAT.forEach(r => { if (r.type !== 'selling' || (ow && !ow.has(String(r.proprio).toLowerCase())) || r.stock_lots === '' || r.stock_lots == null || !(Number(r.lot) > 0)) return;
       const a = LIVE[r.nom] || (LIVE[r.nom] = { units: 0, n: 0, t: Infinity, old: false }); a.units += Number(r.stock_lots) * Number(r.lot); a.n++; a.t = Math.min(a.t, Number(r.maj)); if (now - Number(r.maj) > LIVE_MAX_AGE) a.old = true; });
     for (const k in LIVE) if (LIVE[k].old) delete LIVE[k];
   }
@@ -252,7 +252,8 @@
   P.stock = () => {
     if (!RES.length) return hero();
     const c = counts();
-    return `<div class="row inv-bar"><span class="sp muted">${c.todo ? c.todo + ' bloc(s) pas encore comptés' : 'Tous les blocs sont comptés'}</span><button class="btn primary big" data-act="inv-open">📝 Faire l'inventaire</button></div><div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="catf"><option value="all">Tous les types</option>${catOrder().map(id => `<option value="${id}">${catLabel(id)}</option>`).join('')}</select><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option><option value="type">Trier : type (ordre du shop)</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
+    const nl = Object.keys(LIVE).length, tm = ETAT.length ? Math.max(...ETAT.map(x => Number(x.maj) * 1000)) : 0;
+    return `<div class="row inv-bar"><span class="sp muted">${nl ? '🟢 ' + nl + ' bloc(s) lus en direct dans les shops · dernière actualisation à ' + hhmm(tm) + ' · ' : ''}${c.todo ? c.todo + ' bloc(s) pas encore comptés' : 'Tous les blocs sont comptés'}</span><button class="btn primary big" data-act="inv-open">📝 Faire l'inventaire</button></div><div class="card"><div class="row"><input class="search" id="q" placeholder="🔎 Chercher un bloc…" value="${e(UI.q)}"><select id="catf"><option value="all">Tous les types</option>${catOrder().map(id => `<option value="${id}">${catLabel(id)}</option>`).join('')}</select><select id="sort"><option value="urg">Trier : urgence</option><option value="az">Trier : A → Z</option><option value="sales">Trier : plus vendus</option><option value="days">Trier : jours restants</option><option value="type">Trier : type (ordre du shop)</option></select><span class="sp"></span><div class="pills">${FILTERS.map(([k, l]) => `<button class="pill ${UI.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'all' ? '' : ' (' + (k === 'recount' ? c.recount + c.nodate : c[k]) + ')'}</button>`).join('')}</div></div>
       <div class="scroll mt"><table class="tbl"><thead><tr><th>Bloc</th><th class="num">Stock</th><th class="num">Stacks</th><th class="hm">Remplissage</th><th class="num hm">Seuil</th><th class="num hm">Jours restants</th><th>État</th></tr></thead><tbody id="stock-body"></tbody></table></div></div>`;
   };
   function stockRows() {
@@ -261,7 +262,7 @@
     L.sort(s === 'type' ? byCat : s === 'az' ? (a, b) => a.name.localeCompare(b.name) : s === 'sales' ? (a, b) => b.sales30 - a.sales30 : s === 'days' ? (a, b) => (a.daysLeft == null) - (b.daysLeft == null) || a.daysLeft - b.daysLeft
       : (a, b) => RANK[a.status] - RANK[b.status] || (a.fill || 0) - (b.fill || 0) || a.name.localeCompare(b.name));
     $('#stock-body').innerHTML = L.length ? L.map(r => `<tr class="r-${r.status}"><td><span class="name" data-block="${e(r.name)}">${bn(r.name)}</span><span class="sub">${catInfo(r.cat).emoji} ${e(catInfo(r.cat).label)} · stack de ${r.stack}${r.pending ? ' · <b>+' + fmt(r.pending) + ' en commande</b>' : ''}</span></td>
-      <td class="num">${r.stock == null ? '—' : fmt(r.stock)}</td><td class="num">${r.stacks == null ? '—' : nf1.format(r.stacks)}</td>
+      <td class="num">${r.stock == null ? '—' : (r.live ? '<span title="Lu en direct dans ' + r.liveShops + ' shop(s) à ' + hhmm(r.live) + '">🟢 </span>' : '') + fmt(r.stock)}</td><td class="num">${r.stacks == null ? '—' : nf1.format(r.stacks)}</td>
       <td class="hm">${r.fill == null ? '' : `<div class="bar ${r.status}"><i style="width:${Math.min(100, Math.max(2, r.fill * 100))}%"></i></div>`}</td>
       <td class="num hm">${thrTxt(r)} ${r.thrAuto ? '<span class="tag auto">auto</span>' : ''}</td><td class="num hm">${r.daysLeft == null ? '—' : r.daysLeft > 99 ? '99+' : nf1.format(r.daysLeft)}</td><td>${tag(r.status)}</td></tr>`).join('')
       : `<tr><td colspan="7" class="empty">Aucun bloc ne correspond.</td></tr>`;
@@ -863,7 +864,7 @@
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
     <div class="card"><h2>🟢 Stock en direct (API)</h2><p class="hint">Le site lit le stock réel de chaque shop qui vend un bloc (au lieu de le calculer depuis ton dernier comptage). Les blocs sans shop connu gardent le calcul par comptage.</p>
     <label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" data-act="live-toggle" ${(S.settings || {}).live === false ? '' : 'checked'}> <b>Utiliser le stock en direct</b></label>
-    <div class="row"><label class="f" style="margin:0">Shops pris en compte (propriétaires, séparés par des virgules)</label><input class="field" id="live-own" style="max-width:320px" value="${e(((S.settings || {}).liveOwners || ['Pelle_Nomme']).join(', '))}"><button class="btn sm" data-act="live-save">Enregistrer</button></div>
+    <div class="row"><label class="f" style="margin:0">Limiter à certains propriétaires (séparés par des virgules, vide = tous)</label><input class="field" id="live-own" style="max-width:320px" value="${e(((S.settings || {}).liveOwners || []).join(', '))}"><button class="btn sm" data-act="live-save">Enregistrer</button></div>
     <p class="hint mt">${Object.keys(LIVE).length} bloc(s) suivi(s) en direct · ${ETAT.length} shop(s) connus${ETAT.length ? ' · dernière info à ' + hhmm(Math.max(...ETAT.map(x => Number(x.maj) * 1000))) : ''}</p></div>
     <div class="card"><h2>🎁 Items du serveur (têtes)</h2>${headsCard()}</div>
     <div class="card"><h2>🗂️ Types de blocs</h2><p class="hint">Mets les types dans <b>l'ordre où ton shop est rangé</b> : la fenêtre « Faire l'inventaire » (page Stock) suivra cet ordre, pour que tu fasses le tour une seule fois. Chaque bloc est classé automatiquement ; pour changer le type d'un bloc, clique sur son nom dans l'inventaire.</p>
