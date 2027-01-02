@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2027-01-01-g';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2027-01-02-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -188,7 +188,7 @@
   const G = '#3f9a68', O = '#d98a1c', B = '#2f7f9e', V = '#8264c4';
 
   /* ---------- Pages ---------- */
-  const UI = { filter: 'all', q: '', sort: 'urg', period: 30, scount: false, sq: '', st: 'all', from: '', to: '', page: 0, bucket: 'week', icat: 'all', cat: 'all' };
+  const UI = { filter: 'all', q: '', sort: 'urg', period: 30, scount: false, sq: '', st: 'all', so: 'all', from: '', to: '', page: 0, bucket: 'week', icat: 'all', cat: 'all' };
   const TITLES = {
     accueil: ['Accueil', 'Le résumé de ton shop en un coup d\'œil'], stock: ['Stock', 'Combien il reste de chaque bloc'],
     inventaire: ['Faire l\'inventaire', 'Note ce que tu as compté dans les coffres'], commande: ['À commander', 'Ce qu\'il faut remettre en rayon'],
@@ -452,9 +452,14 @@
   }
 
   const restockIn = from => { let cost = 0, n = 0, miss = 0; S.refills.forEach(r => { if (r.t >= from) { n++; if (r.cost == null) miss++; else cost += r.cost; } }); return { cost, n, miss }; };
+  /* Propriétaire d'un shop : avant l'API, tout venait des shops de Pelle_Nomme (seuls reliés au bot) */
+  const ownerOf = l => l.o || (String(l.id).indexOf('api-') === 0 ? 'Inconnu' : 'Pelle_Nomme');
+  const posTxt = l => l.s ? l.s.split(' ').join(' / ') : '';
+  const shopTag = l => `<span class="tag ${ownerOf(l) === 'Inconnu' ? 'todo' : 'auto'}">${e(ownerOf(l))}</span>${l.s ? ` <small class="muted" title="Coordonnées du shop">${e(posTxt(l))}</small>` : ''}`;
+  let OWN = null; const owners = () => OWN && OWN.n === LOGS.length ? OWN.v : (OWN = { n: LOGS.length, v: Array.from(new Set(LOGS.map(ownerOf))).sort() }).v;
   const periodLogs = () => UI.period ? (STA.pl && STA.pk === UI.period ? STA.pl : (STA.pk = UI.period, STA.pa = null, STA.pl = LOGS.filter(l => l.t > LAST - UI.period * DAY))) : LOGS;
   const analyzeP = () => { if (!UI.period) return ALL || C.analyze(LOGS); periodLogs(); return STA.pa || (STA.pa = C.analyze(STA.pl)); };
-  const SECS = [['resume', 'Résumé'], ['records', 'Records'], ['stock', 'Stock'], ['types', 'Types de blocs'], ['blocs', 'Blocs'], ['joueurs', 'Joueurs'], ['affluence', 'Affluence']];
+  const SECS = [['resume', 'Résumé'], ['records', 'Records'], ['stock', 'Stock'], ['types', 'Types de blocs'], ['blocs', 'Blocs'], ['joueurs', 'Joueurs'], ['shops', 'Shops'], ['affluence', 'Affluence']];
   P.stats = () => {
     if (!LOGS.length) return hero();
     const L = periodLogs(), A = analyzeP(), R = restockIn(periodFrom()), net = A.sales - A.buys - R.cost, sec = SECS.some(s => s[0] === UI.sec) ? UI.sec : 'resume';
@@ -481,6 +486,14 @@
     <div class="grid g2 mt"><div class="card"><h2>🧑 Meilleurs clients</h2><p class="hint">Or dépensé dans ton shop</p><div class="chart tall"><canvas id="c-cli"></canvas></div></div>
     <div class="card"><h2>👥 Joueurs qui vendent le plus au shop</h2><p class="hint">Ils t'apportent des blocs (achats du shop).</p>${tbl(Array.from(A.players.values()).sort((a, b) => b.a - a.a).slice(0, 15), 'player', 'a')}</div></div>
     <div class="card mt"><h2>Provenance des joueurs</h2><p class="hint">Nation, ville et ancienneté des joueurs qui ont acheté ou vendu sur la période choisie (données du serveur EarthMC).</p><div id="prov">${provInner()}</div></div>`,
+      shops: () => { const OW = new Map(), SH = new Map();
+        L.forEach(l => { const o = ownerOf(l); let a = OW.get(o); if (!a) OW.set(o, a = { o, v: 0, a: 0, nv: 0, na: 0, pl: new Set() }); if (l.ty === 'V') { a.v += l.g; a.nv++; } else { a.a += l.g; a.na++; } a.pl.add(l.p);
+          if (l.s) { let x = SH.get(l.s); if (!x) SH.set(l.s, x = { s: l.s, o, v: 0, a: 0, n: 0, b: new Map(), t: 0 }); if (l.ty === 'V') x.v += l.g; else x.a += l.g; x.n++; x.t = Math.max(x.t, l.t); x.b.set(l.b, (x.b.get(l.b) || 0) + 1); } });
+        const ow = Array.from(OW.values()).sort((x, y) => y.v - x.v), sh = Array.from(SH.values()).sort((x, y) => y.v - x.v).slice(0, 60), tot = ow.reduce((t, x) => t + x.v, 0) || 1;
+        return `<div class="card mt"><h2>🏪 Par propriétaire</h2><p class="hint">Avant l'API, tout provenait des shops de Pelle_Nomme (les seuls reliés au bot). Les shops d'autres joueurs n'apparaissent qu'à partir du passage à l'API.</p>
+        <div class="scroll"><table class="tbl"><thead><tr><th>Propriétaire</th><th class="num">Ventes</th><th class="num">Transactions</th><th class="num">Part des ventes</th><th class="num">Achats aux joueurs</th><th class="num">Joueurs</th></tr></thead><tbody>${ow.map(x => `<tr><td><span class="tag ${x.o === 'Inconnu' ? 'todo' : 'auto'}">${e(x.o)}</span></td><td class="num">${gold(x.v)}</td><td class="num">${fmt(x.nv)}</td><td class="num">${nf1.format(x.v / tot * 100)} %</td><td class="num">${gold(x.a)}</td><td class="num">${fmt(x.pl.size)}</td></tr>`).join('')}</tbody></table></div></div>
+        <div class="card mt"><h2>📍 Les shops (depuis le passage à l'API)</h2><p class="hint">Classés par ventes. Les coordonnées sont celles du coffre. L'item le plus échangé dans ce shop est indiqué.</p>
+        <div class="scroll" style="max-height:560px"><table class="tbl"><thead><tr><th>Shop</th><th>Propriétaire</th><th>Item principal</th><th class="num">Ventes</th><th class="num">Achats</th><th class="num">Transactions</th><th>Dernière</th></tr></thead><tbody>${sh.map(x => { const top = Array.from(x.b.entries()).sort((p, q) => q[1] - p[1])[0]; return `<tr><td>${e(x.s.split(' ').join(' / '))}</td><td><span class="tag ${x.o === 'Inconnu' ? 'todo' : 'auto'}">${e(x.o)}</span></td><td><span class="name" data-block="${e(top[0])}">${bn(top[0])}</span></td><td class="num">${gold(x.v)}</td><td class="num">${gold(x.a)}</td><td class="num">${fmt(x.n)}</td><td>${dShort(x.t)}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">Les coordonnées des shops arrivent avec les prochaines ventes.</td></tr>'}</tbody></table></div></div>`; },
       affluence: () => `<div class="grid g2 mt">${cc('a-hg', 'Or échangé par heure', 'Ventes (vert) et achats aux joueurs (orange), en g')}${cc('a-wg', 'Or échangé par jour de la semaine', 'Ventes (vert) et achats aux joueurs (orange), en g')}</div>
     <div class="grid g2 mt"><div class="card"><h2>🕒 Quelle heure ?</h2><p class="hint">Nombre de transactions par heure</p><div class="chart"><canvas id="c-hour"></canvas></div></div>
     <div class="card"><h2>📆 Quel jour ?</h2><p class="hint">Nombre de transactions par jour de la semaine</p><div class="chart"><canvas id="c-wd"></canvas></div></div></div>
@@ -625,7 +638,7 @@
     }
     return Array.from(m.values()).sort((a, b) => a.key < b.key ? -1 : 1);
   }
-  const txTable = (rows, who) => `<div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>${who ? 'Joueur' : 'Bloc'}</th><th class="num">Quantité</th><th class="num">Total</th></tr></thead><tbody>${rows.map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="tag ${l.ty === 'V' ? 'ok' : 'watch'}">${l.ty === 'V' ? 'Vente' : 'Achat'}</span></td><td><span class="name" ${who ? `data-player="${e(l.p)}"` : `data-block="${e(l.b)}"`}>${who ? e(l.p) : bn(l.b)}</span></td><td class="num">${fmt(l.q)}</td><td class="num">${nf2.format(l.g)} g</td></tr>`).join('') || '<tr><td colspan="5" class="empty">—</td></tr>'}</tbody></table></div>`;
+  const txTable = (rows, who) => `<div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>${who ? 'Joueur' : 'Bloc'}</th><th class="num">Quantité</th><th class="num">Total</th><th>Shop</th></tr></thead><tbody>${rows.map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="tag ${l.ty === 'V' ? 'ok' : 'watch'}">${l.ty === 'V' ? 'Vente' : 'Achat'}</span></td><td><span class="name" ${who ? `data-player="${e(l.p)}"` : `data-block="${e(l.b)}"`}>${who ? e(l.p) : bn(l.b)}</span></td><td class="num">${fmt(l.q)}</td><td class="num">${nf2.format(l.g)} g</td><td>${shopTag(l)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">—</td></tr>'}</tbody></table></div>`;
   const bucketPills = () => `<div class="pills"><button class="pill ${UI.bucket === 'week' ? 'on' : ''}" data-act="bucket" data-b="week">Par semaine</button><button class="pill ${UI.bucket === 'month' ? 'on' : ''}" data-act="bucket" data-b="month">Par mois</button></div>`;
   const maxIdx = arr => arr.reduce((bi, x, i) => x > arr[bi] ? i : bi, 0);
   const WD = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
@@ -731,16 +744,16 @@
 
   /* --- Recherche --- */
   const PS = 50;
-  P.recherche = () => !LOGS.length ? hero() : `<div class="card"><div class="row"><input class="search" id="sq" placeholder="🔎 Joueur ou bloc…" value="${e(UI.sq)}"><select id="st"><option value="all">Ventes et achats</option><option value="V">Ventes seulement</option><option value="A">Achats seulement</option></select><label>du <input type="date" id="sf" value="${UI.from}"></label><label>au <input type="date" id="sto" value="${UI.to}"></label></div><div id="sres" class="mt"></div></div>`;
+  P.recherche = () => !LOGS.length ? hero() : `<div class="card"><div class="row"><input class="search" id="sq" placeholder="🔎 Joueur ou bloc…" value="${e(UI.sq)}"><select id="st"><option value="all">Ventes et achats</option><option value="V">Ventes seulement</option><option value="A">Achats seulement</option></select><select id="so"><option value="all">Tous les shops</option>${owners().map(o => `<option value="${e(o)}">${e(o)}</option>`).join('')}</select><label>du <input type="date" id="sf" value="${UI.from}"></label><label>au <input type="date" id="sto" value="${UI.to}"></label></div><div id="sres" class="mt"></div></div>`;
   function searchRows() {
     const q = nz(UI.sq), f = UI.from ? new Date(UI.from + 'T00:00:00').getTime() : 0, t = UI.to ? new Date(UI.to + 'T00:00:00').getTime() + DAY : Infinity;
-    const L = []; for (let i = LOGS.length - 1; i >= 0; i--) { const l = LOGS[i]; if (l.t < f) break; if (l.t >= t) continue; if (UI.st !== 'all' && l.ty !== UI.st) continue; if (q && !nm(l.b).includes(q) && !nz(l.p).includes(q)) continue; L.push(l); }
+    const L = []; for (let i = LOGS.length - 1; i >= 0; i--) { const l = LOGS[i]; if (l.t < f) break; if (l.t >= t) continue; if (UI.st !== 'all' && l.ty !== UI.st) continue; if (UI.so !== 'all' && ownerOf(l) !== UI.so) continue; if (q && !nm(l.b).includes(q) && !nz(l.p).includes(q) && !(l.s && l.s.includes(UI.sq.trim()))) continue; L.push(l); }
     const pages = Math.max(1, Math.ceil(L.length / PS)); UI.page = Math.min(UI.page, pages - 1);
     const sum = L.reduce((s, l) => s + l.g, 0);
     $('#sres').innerHTML = `<div class="row"><b>${fmt(L.length)} résultat(s)</b><span class="muted">· total ${gold(sum)}</span><span class="sp"></span><button class="btn sm" data-act="pg" data-d="-1" ${UI.page ? '' : 'disabled'}>◀</button><span>Page ${UI.page + 1} / ${pages}</span><button class="btn sm" data-act="pg" data-d="1" ${UI.page < pages - 1 ? '' : 'disabled'}>▶</button></div>
-    <div class="scroll mt"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Bloc</th><th class="num">Quantité</th><th>Joueur</th><th class="num">Prix unité</th><th class="num">Total</th></tr></thead><tbody>${L.slice(UI.page * PS, UI.page * PS + PS).map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="tag ${l.ty === 'V' ? 'ok' : 'watch'}">${l.ty === 'V' ? 'Vente' : 'Achat'}</span></td><td><span class="name" data-block="${e(l.b)}">${bn(l.b)}</span></td><td class="num">${fmt(l.q)}</td><td><span class="name" data-player="${e(l.p)}">${e(l.p)}</span></td><td class="num">${nf2.format(l.pu)}</td><td class="num">${nf2.format(l.g)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Aucun résultat.</td></tr>'}</tbody></table></div>`;
+    <div class="scroll mt"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Bloc</th><th class="num">Quantité</th><th>Joueur</th><th class="num">Prix unité</th><th class="num">Total</th><th>Shop</th></tr></thead><tbody>${L.slice(UI.page * PS, UI.page * PS + PS).map(l => `<tr><td>${dFmt(l.t)}</td><td><span class="tag ${l.ty === 'V' ? 'ok' : 'watch'}">${l.ty === 'V' ? 'Vente' : 'Achat'}</span></td><td><span class="name" data-block="${e(l.b)}">${bn(l.b)}</span></td><td class="num">${fmt(l.q)}</td><td><span class="name" data-player="${e(l.p)}">${e(l.p)}</span></td><td class="num">${nf2.format(l.pu)}</td><td class="num">${nf2.format(l.g)}</td><td>${shopTag(l)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Aucun résultat.</td></tr>'}</tbody></table></div>`;
   }
-  P.recherche.after = () => { if (!LOGS.length) return; $('#st').value = UI.st; searchRows();
+  P.recherche.after = () => { if (!LOGS.length) return; $('#st').value = UI.st; $('#so').value = UI.so; searchRows(); $('#so').onchange = ev => { UI.so = ev.target.value; UI.page = 0; searchRows(); };
     $('#sq').oninput = ev => { UI.sq = ev.target.value; UI.page = 0; searchRows(); }; $('#st').onchange = ev => { UI.st = ev.target.value; UI.page = 0; searchRows(); };
     $('#sf').onchange = ev => { UI.from = ev.target.value; UI.page = 0; searchRows(); }; $('#sto').onchange = ev => { UI.to = ev.target.value; UI.page = 0; searchRows(); }; };
 

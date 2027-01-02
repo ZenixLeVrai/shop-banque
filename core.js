@@ -62,7 +62,7 @@
     const h = rows[0].map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
     const ix = k => h.indexOf(k);
     const iId = ix('id'), iD = ix('date'), iT = ix('type'), iB = ix('bloc'), iQ = ix('quantite'),
-      iP = ix('joueur'), iPu = ix('prix_unitaire'), iTo = ix('total'), iV = ix('ville'), iL = ix('position');
+      iP = ix('joueur'), iPu = ix('prix_unitaire'), iTo = ix('total'), iV = ix('ville'), iL = ix('position'), iO = ix('proprio');
     if (iD < 0 || iT < 0 || iB < 0 || iQ < 0)
       return { logs: [], skipped: 0, error: 'Colonnes introuvables. Il faut : id, date, type, bloc, quantite, joueur, prix_unitaire, total (l\'onglet « Logs » du Google Sheet).' };
     const seen = new Set(), logs = []; let skipped = 0;
@@ -79,6 +79,7 @@
       const lg = { id, t, ty, b, q, p: iP >= 0 ? (c[iP] || '').trim() : '', pu, g: pu > 0 ? q * pu : to };
       if (iV >= 0 && (c[iV] || '').trim()) lg.v = c[iV].trim();
       if (iL >= 0 && (c[iL] || '').trim()) lg.s = c[iL].trim();
+      if (iO >= 0 && (c[iO] || '').trim()) lg.o = c[iO].trim();
       logs.push(lg);
     }
     logs.sort((a, b) => a.t - b.t);
