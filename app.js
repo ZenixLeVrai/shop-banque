@@ -3,7 +3,7 @@
   'use strict';
   const C = window.Core, DAY = C.DAY;
   const KEY = 'shopsite_v1';
-  const BUILD = '2027-01-02-a';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
+  const BUILD = '2027-01-02-b';   /* change à chaque mise en ligne : les appareils se rechargent tout seuls */
   const DEFAULT_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQFW5eExlDOKSh4E7B34NNjGvic-sMD94X_pvRvbYdnz9ekQ5_EHYrQahN42uEyjsaE0Wmu5vhwhNlH/pub?gid=0&single=true&output=csv';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -92,12 +92,13 @@
     try {
       if (!(await flush())) return;
       const since = LOGS.length && S.meta && S.meta.raw != null ? S.meta.raw : null;
-      const r = await fetch(SY.url + (SY.url.includes('?') ? '&' : '?') + 'code=' + encodeURIComponent(SY.code) + (since != null ? '&logs=1&since=' + since : ''), { cache: 'no-store' });
+      const r = await fetch(SY.url + (SY.url.includes('?') ? '&' : '?') + 'code=' + encodeURIComponent(SY.code) + (since != null ? '&logs=1&since=' + since : '') + '&shops=1', { cache: 'no-store' });
       const j = await r.json(); if (j.error) throw new Error(j.error === 'code' ? 'Code incorrect' : j.error);
       const have = new Set(EV.map(x => x.id)); let add = 0;
       for (const x of j.events || []) if (!have.has(x.id)) { EV.push(x); have.add(x.id); add++; }
       syncState = { ok: true, msg: '' }; LASTSYNC = Date.now(); updateFoot();
       if (since != null && j.logs) { scriptLogs = true; addLogRows(j.logs, since); }
+      if (j.shops) { const av = JSON.stringify(ETAT); setEtat(j.shops); if (JSON.stringify(ETAT) !== av) add++; }
       if (add) { persistEv(); rebuild(); save(); recompute(); softRender(); }
     } catch (err) { syncState = { ok: false, msg: String(err && err.message || err) }; }
     finally { pulling = false; }
@@ -126,13 +127,30 @@
 
   /* ---------- Données calculées ---------- */
   let LOGS = [], BYB = new Map(), LAST = 0, RES = [], ALL = null, PEND = new Map(), PL = {}, EVR = null, ALSIG = '', LK = '', LKL = null, STA = {};
+  /* Stock en direct : dernier stock connu de chaque shop (lu par l'API, sans comptage manuel) */
+  let ETAT = [], LIVE = {};
+  try { ETAT = JSON.parse(localStorage.getItem('shopsite_etat') || '[]'); } catch (_) { }
+  const LIVE_MAX_AGE = 24 * 3600;   // au-delà d'un jour sans nouvelle d'un shop, on ne s'y fie plus
+  function buildLive() {
+    LIVE = {}; if ((S.settings || {}).live === false) return;
+    const ow = new Set(((S.settings || {}).liveOwners || ['Pelle_Nomme']).map(x => x.toLowerCase())), now = Date.now() / 1000;
+    ETAT.forEach(r => { if (r.type !== 'selling' || !ow.has(String(r.proprio).toLowerCase()) || r.stock_lots === '' || r.stock_lots == null || !(Number(r.lot) > 0)) return;
+      const a = LIVE[r.nom] || (LIVE[r.nom] = { units: 0, n: 0, t: Infinity, old: false }); a.units += Number(r.stock_lots) * Number(r.lot); a.n++; a.t = Math.min(a.t, Number(r.maj)); if (now - Number(r.maj) > LIVE_MAX_AGE) a.old = true; });
+    for (const k in LIVE) if (LIVE[k].old) delete LIVE[k];
+  }
+  function setEtat(o) {
+    if (!o || !Array.isArray(o.rows) || !Array.isArray(o.cols)) return;
+    ETAT = o.rows.map(r => { const x = {}; o.cols.forEach((c, i) => { x[c] = r[i]; }); return x; });
+    try { localStorage.setItem('shopsite_etat', JSON.stringify(ETAT)); } catch (_) { }
+  }
   function recompute() {
     const lk = LOGS.length + '|' + (LOGS.length ? LOGS[LOGS.length - 1].id + '|' + LOGS[0].id : '');
     const al = aliasMap(), HD = C.headsOf(S), sig = Object.keys(al).map(k => k + '>' + al[k]).join('|') + '#' + JSON.stringify(HD);
     if (lk !== LK || LOGS !== LKL || sig !== ALSIG) { LK = lk; LKL = LOGS; ALSIG = sig; for (const l of LOGS) { if (l.p0 === undefined) l.p0 = l.p; l.p = al[l.p0.toLowerCase()] || l.p0; if (l.b0 === undefined) l.b0 = l.b; l.b = C.splitHead(l.b0, l.pu, l.q, l.g, HD); } BYB = C.groupByBlock(LOGS); ALL = null; STA = {}; EVR = null; }
     LAST = LOGS.length ? LOGS[LOGS.length - 1].t : Date.now();
     const names = new Set([...BYB.keys(), ...S.extra, ...Object.keys(S.blocks), ...S.orders.map(o => o.bloc)].filter(n => !C.isHeadName(n) || BYB.has(n)));
-    RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST));
+    buildLive();
+    RES = Array.from(names).sort((a, b) => a.localeCompare(b)).map(n => C.computeBlock(n, S.blocks[n], BYB.get(n), S.refills.filter(r => r.bloc === n), S.settings, LAST, LIVE[n]));
     PEND = new Map(); S.orders.forEach(o => { if (!o.rt) PEND.set(o.bloc, (PEND.get(o.bloc) || 0) + o.q); });
     RES.forEach(r => { r.cat = (S.blocks[r.name] || {}).cat || C.catOf(r.name); r.pending = PEND.get(r.name) || 0; r.rest = Math.max(0, r.toOrderUnits - r.pending); r.restStacks = Math.ceil(r.rest / r.stack); });
     if (!ALL && LOGS.length) ALL = C.analyze(LOGS);
@@ -282,7 +300,7 @@
     return o;
   }
   const rowHtml = r => { const b = S.blocks[r.name] || {}, k = INV[r.name] || prefill(b, r.stack); return `<tr data-n="${e(r.name)}" data-k="${r.stack}"${k.ts ? ' data-ts="' + k.ts + '"' : ''}${k.d ? ' data-dirty="1"' : ''}><td><span class="name" data-edit="${e(r.name)}">${bn(r.name)}</span><span class="sub">stack de ${r.stack}</span></td>
-      <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + ' <span class="sub">le ' + dShort(r.countT) + '</span>'}</td>
+      <td class="num" data-label="Déjà compté">${r.stock == null ? '—' : fmt(r.stock) + (r.live ? ' <span class="sub" title="Stock lu directement dans ' + r.liveShops + ' shop(s) par l\'API">🟢 en direct · ' + hhmm(r.live) + '</span>' : ' <span class="sub">le ' + dShort(r.countT) + '</span>')}</td>
       <td data-label="Lot de vente (unités)"><input type="number" min="1" step="1" class="num-in" data-l placeholder="${r.stack}" value="${e(k.l)}"></td>
       <td data-label="Lots sur le panneau"><input type="number" min="0" step="1" class="num-in" data-p value="${e(k.p)}"></td>
       <td data-label="Tonneau (stacks + unités en vrac)"><div class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" min="0" step="1" class="num-in" style="width:84px" data-s placeholder="stacks" value="${e(k.s)}"><b>+</b><input type="number" min="0" step="1" class="num-in" style="width:84px" data-x placeholder="unités" value="${e(k.x)}"></div></td>
@@ -363,7 +381,7 @@
   /* --- Historique du stock (reconstitué depuis le dernier comptage) --- */
   function dayKeys(from, to) { const out = [], d = new Date(from), e = new Date(to); d.setHours(0, 0, 0, 0); e.setHours(0, 0, 0, 0); for (; d <= e; d.setDate(d.getDate() + 1)) out.push(C.dayKey(d.getTime())); return out; }
   function stockSeries(r, days) {
-    if (!r.hasCount || !r.countT) return null;
+    if (!r.hasCount || !r.countT || r.live) return null;
     const delta = new Map(), add = (t, v) => { const k = C.dayKey(t); delta.set(k, (delta.get(k) || 0) + v); };
     (BYB.get(r.name) || []).forEach(l => { if (l.t > r.countT) add(l.t, l.ty === 'A' ? l.q : -l.q); });
     S.refills.forEach(x => { if (x.bloc === r.name && x.t > r.countT) add(x.t, x.q); });
@@ -687,7 +705,7 @@
     ${kpi('gold', 'Prix de vente actuel', lastV ? nf2.format(lastV.pu) + ' g' : '—', pS ? `moyenne : ${nf2.format(pS)} g / unité` : '')}${kpi('', 'Prix d\'achat moyen', pB ? nf2.format(pB) + ' g' : '—', pS && pB ? `marge : ${nf2.format(pS - pB)} g / unité` : 'pas de rachat')}${kpi('grey', 'Ventes sur 30 jours', fmt(r.sales30), 'unités')}${kpi('violet', 'Clients différents', fmt(cl.size), 'ont acheté ce bloc')}${kpi((sg - bg - sumCost(refs)) >= 0 ? 'gold' : 'red', 'Bénéfice du bloc', gold(sg - bg - sumCost(refs)), `ventes − achats − réappros (${gold(sumCost(refs))})`)}</div>
     ${ls.length ? blockExtra(name, ls, A, r) : ''}
     ${ls.length ? `<div class="row mt"><span class="sp"></span>${bucketPills()}</div>
-    <div class="grid g2 mt">${r.hasCount && r.countT ? cc('p-stock', '📉 Stock dans le temps', 'Depuis le dernier comptage, avec le seuil en pointillés') : ''}${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-size', '🧺 Taille des ventes', 'Combien de stacks achète-t-on d\'un coup ?')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
+    <div class="grid g2 mt">${r.hasCount && r.countT && !r.live ? cc('p-stock', '📉 Stock dans le temps', 'Depuis le dernier comptage, avec le seuil en pointillés') : ''}${cc('p-week', '📅 Quantités vendues et rachetées', 'Unités par période (vert = vendu, orange = racheté)')}${cc('p-rev', '💰 Chiffre d\'affaires', 'Or encaissé par période')}${cc('p-size', '🧺 Taille des ventes', 'Combien de stacks achète-t-on d\'un coup ?')}${cc('p-price', '🏷️ Évolution du prix', 'Prix moyen par unité, jour par jour')}${cc('p-hour', '🕒 À quelle heure on l\'achète ?', 'Transactions par heure')}${cc('p-wd', '📆 Quel jour ?', 'Transactions par jour de la semaine')}${cc('p-cli', '🧑 Meilleurs clients', 'Or dépensé sur ce bloc', 'tall')}</div>
     ${sel.size ? `<div class="grid g2 mt">${cc('p-sel', '📥 Qui rapporte ce bloc au shop ?', 'Or payé aux joueurs qui te le vendent', 'tall')}<div class="card"><h2>🕑 Les 5 plus gros acheteurs</h2>${Array.from(cl.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, v]) => `<div class="urgent"><div class="sp"><span class="name" data-player="${e(n)}">${bn(n)}</span></div><b>${gold(v)}</b></div>`).join('')}</div></div>` : ''}
     <div class="card mt"><h2>🔥 Heures d'affluence</h2><p class="hint">Quand ce bloc se vend le plus.</p>${heat(A)}</div>` : '<div class="callout mt">Ce bloc n\'a encore aucune transaction.</div>'}
     <div class="card mt"><h2>${catLabel(r.cat)} — autres blocs de ce type</h2><div class="pills mt">${RES.filter(x => x.cat === r.cat && x.name !== name).map(x => `<button class="pill" data-block="${e(x.name)}">${bn(x.name)}</button>`).join('') || '—'}</div></div>
@@ -843,6 +861,10 @@
     <div class="dlg-foot" style="justify-content:flex-start"><button class="btn primary" data-act="save-settings">Enregistrer</button></div>
     <hr style="border:0;border-top:1px solid var(--border);margin:18px 0"><h2>➕ Ajouter un bloc</h2><p class="hint">Pour un bloc qui n'a encore jamais été vendu.</p>
     <div class="row"><input id="nb" placeholder="Nom exact (ex : Bamboo Block)" class="sp"><button class="btn" data-act="add-block">Ajouter</button></div></div>
+    <div class="card"><h2>🟢 Stock en direct (API)</h2><p class="hint">Le site lit le stock réel de chaque shop qui vend un bloc (au lieu de le calculer depuis ton dernier comptage). Les blocs sans shop connu gardent le calcul par comptage.</p>
+    <label class="row" style="gap:8px;margin-bottom:8px"><input type="checkbox" data-act="live-toggle" ${(S.settings || {}).live === false ? '' : 'checked'}> <b>Utiliser le stock en direct</b></label>
+    <div class="row"><label class="f" style="margin:0">Shops pris en compte (propriétaires, séparés par des virgules)</label><input class="field" id="live-own" style="max-width:320px" value="${e(((S.settings || {}).liveOwners || ['Pelle_Nomme']).join(', '))}"><button class="btn sm" data-act="live-save">Enregistrer</button></div>
+    <p class="hint mt">${Object.keys(LIVE).length} bloc(s) suivi(s) en direct · ${ETAT.length} shop(s) connus${ETAT.length ? ' · dernière info à ' + hhmm(Math.max(...ETAT.map(x => Number(x.maj) * 1000))) : ''}</p></div>
     <div class="card"><h2>🎁 Items du serveur (têtes)</h2>${headsCard()}</div>
     <div class="card"><h2>🗂️ Types de blocs</h2><p class="hint">Mets les types dans <b>l'ordre où ton shop est rangé</b> : la fenêtre « Faire l'inventaire » (page Stock) suivra cet ordre, pour que tu fasses le tour une seule fois. Chaque bloc est classé automatiquement ; pour changer le type d'un bloc, clique sur son nom dans l'inventaire.</p>
     ${catOrder().map((id, i, o) => `<div class="urgent"><div class="sp">${catLabel(id)} <span class="muted">· ${RES.filter(r => r.cat === id).length} blocs</span></div><button class="btn sm" data-act="cat-up" data-c="${id}" ${i ? '' : 'disabled'}>↑</button><button class="btn sm" data-act="cat-down" data-c="${id}" ${i < o.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('')}
@@ -909,6 +931,8 @@
     icat: el => { UI.icat = el.dataset.c; $$('#icats .pill').forEach(b => b.classList.toggle('on', b.dataset.c === UI.icat)); invRows(); },
     'cat-up': el => moveCat(el.dataset.c, -1), 'cat-down': el => moveCat(el.dataset.c, 1),
     'heads-save': () => { const H = {}; for (const k of Object.keys(C.HEAD_NAMES)) H[k] = val('hd-' + k).split(/[;,\s]+/).map(s => C.num(s)).filter(v => v > 0); emit('settings', { heads: H }); commit('✅ Prix enregistrés'); },
+    'live-toggle': el => { emit('settings', { live: !!el.checked }); commit(el.checked ? 'Stock en direct activé' : 'Stock en direct désactivé'); },
+    'live-save': () => { emit('settings', { liveOwners: ($('#live-own').value || '').split(',') }); commit('✅ Enregistré'); },
     'heads-toggle': el => { emit('settings', { headSplit: !!el.checked }); commit(el.checked ? 'Items du serveur séparés' : 'Items du serveur regroupés'); },
     'heads-reset': () => { emit('settings', { heads: C.HEAD_DEF }); commit('Prix remis par défaut'); },
     'heads-add': el => { const H = C.headsOf(S), k = el.dataset.k, u = +el.dataset.u; H[k] = H[k].concat([u]); emit('settings', { heads: H }); commit('✅ ' + u + ' g ajouté à ' + C.HEAD_NAMES[k]); },
@@ -989,5 +1013,5 @@
     }
     checkVersion(); setInterval(checkVersion, 60 * 1000);
   })();
-  window.__app = { get S() { return S; }, ingest, demoCSV, pull, get EV() { return EV; } };
+  window.__app = { get S() { return S; }, ingest, demoCSV, pull, get LIVE() { return LIVE; }, get ETAT() { return ETAT; }, get EV() { return EV; } };
 })();

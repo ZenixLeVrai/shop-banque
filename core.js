@@ -117,27 +117,28 @@
   function has(v) { return v !== undefined && v !== null && v !== '' && isFinite(Number(v)); }
 
   /* stock = comptage + achats des joueurs + réappros − ventes (tout ce qui est arrivé APRÈS la date du comptage) */
-  function computeBlock(name, cfg, blockLogs, refills, S, lastT) {
+  function computeBlock(name, cfg, blockLogs, refills, S, lastT, live) {
     cfg = cfg || {}; blockLogs = blockLogs || []; refills = refills || [];
     const stack = stackSizeOf(name, cfg);
-    const maxUnits = S.maxStacks * stack;
-    const hasCount = has(cfg.count);
-    const countT = Number(cfg.countT) || 0;
+    const L = live && isFinite(live.units) ? live : null;   // stock réel lu par l'API (somme des shops qui vendent ce bloc)
+    const maxUnits = S.maxStacks * stack * (L && L.n > 1 ? L.n : 1);
+    const hasCount = L ? true : has(cfg.count);
+    const countT = L ? L.t * 1000 : Number(cfg.countT) || 0;
     const manual = has(cfg.threshold);
     const thrStacks = manual ? Number(cfg.threshold) : autoThreshold(blockLogs, stack, S, lastT);
     const thrUnits = thrStacks * stack;
     let buys = 0, sales = 0, ref = 0, sales30 = 0;
     for (const l of blockLogs) if (l.ty === 'V' && l.t > lastT - 30 * DAY) sales30 += l.q;
-    if (hasCount && countT) {
+    if (hasCount && countT && !L) {
       for (const l of blockLogs) { if (l.t <= countT) continue; if (l.ty === 'A') buys += l.q; else sales += l.q; }
       for (const r of refills) if (r.t > countT) ref += r.q;
     }
     const r = { name, stack, maxUnits, thrStacks, thrUnits, thrAuto: !manual, hasCount, countT, buys, sales, ref,
-      sales30, perDay: sales30 / 30, stock: null, stacks: null, dubs: null, fill: null, daysLeft: null,
+      sales30, perDay: sales30 / 30, live: L ? L.t * 1000 : 0, liveShops: L ? L.n : 0, stock: null, stacks: null, dubs: null, fill: null, daysLeft: null,
       status: 'todo', toOrderUnits: 0, toOrderStacks: 0, toOrderDubs: 0 };
     if (!hasCount) return r;
     if (!countT) { r.status = 'nodate'; return r; }
-    r.stock = Number(cfg.count) + buys + ref - sales;
+    r.stock = L ? L.units : Number(cfg.count) + buys + ref - sales;
     r.stacks = r.stock / stack; r.dubs = r.stacks / DUB; r.fill = r.stock / maxUnits;
     if (r.perDay > 0 && r.stock > 0) r.daysLeft = r.stock / r.perDay;
     if (r.stock < 0 || r.stock > maxUnits) r.status = 'recount';
@@ -283,6 +284,8 @@
         case 'settings': { if (Array.isArray(d.catOrder)) R.settings.catOrder = d.catOrder.filter(x => typeof x === 'string').slice(0, 40);
           const ms = Number(d.maxStacks); if (ms >= 1 && ms <= 1000) R.settings.maxStacks = Math.round(ms);
           if (typeof d.headSplit === 'boolean') R.settings.headSplit = d.headSplit;
+          if (typeof d.live === 'boolean') R.settings.live = d.live;
+          if (Array.isArray(d.liveOwners)) R.settings.liveOwners = d.liveOwners.map(x => String(x).trim().slice(0, 32)).filter(Boolean).slice(0, 10);
           if (d.heads && typeof d.heads === 'object') { const H = {}; for (const k of ['gold', 'bruh', 'mystery']) H[k] = (Array.isArray(d.heads[k]) ? d.heads[k] : []).map(Number).filter(v => isFinite(v) && v > 0 && v < 1e6).slice(0, 12); R.settings.heads = H; }
           const cd = Number(d.coverDays); if (cd >= 1 && cd <= 365) R.settings.coverDays = Math.round(cd); break; }
       }
